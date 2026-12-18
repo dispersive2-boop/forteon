@@ -1,6 +1,8 @@
 """Per-user connected Zimbra mailbox and reviewed outgoing mail."""
 from __future__ import annotations
 
+import logging
+import os
 import re
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,6 +26,7 @@ from ..services.ai import _strip_json
 from ..services.zimbra import MailError, Zimbra
 
 router = APIRouter(prefix="/mail", tags=["mail"])
+log = logging.getLogger("forteon.mail")
 
 
 class Connection(BaseModel):
@@ -50,6 +53,18 @@ def _failure(status: int, message: str) -> HTTPException:
 
 
 def _origin(url: str) -> str:
+    """Проверяет адрес Zimbra и, если задан белый список, сверяется с ним.
+
+    FORTEON_ZIMBRA_ORIGINS — необязательное ограничение, а не пропуск.
+    Пустой список значит «разрешено подключать любой HTTPS-сервер»: менеджер
+    сам вводит адрес и логин с паролем в настройках, а сервер принимает решение
+    по фактическому ответу Zimbra на вход. Раньше пустой список блокировал
+    подключение полностью с сообщением «не добавлен в FORTEON_ZIMBRA_ORIGINS»,
+    хотя проверить ящик можно было тем же запросом.
+
+    Если администратор всё же заполнил список (например, на общем сервере,
+    где нельзя ходить на произвольные хосты), ограничение продолжает работать.
+    """
     try:
         parsed = urlsplit(url.strip())
         origin = f"https://{parsed.netloc.lower()}"
@@ -57,16 +72,60 @@ def _origin(url: str) -> str:
             raise ValueError
     except ValueError:
         raise _failure(422, "Введите адрес HTTPS сервера Zimbra.")
-    if origin not in settings.zimbra_origins:
-        raise _failure(422, "Сервер Zimbra не добавлен в FORTEON_ZIMBRA_ORIGINS на сервере ForteOn.")
+    allowed = settings.zimbra_origins
+    if allowed and origin not in allowed:
+        raise _failure(
+            422,
+            "Этот сервер Zimbra запрещён настройкой FORTEON_ZIMBRA_ORIGINS: "
+            f"разрешены {', '.join(allowed)}.",
+        )
     return origin
+
+
+SECRET_FILE = settings.storage_dir.parent / "mail-secret.key"
+
+
+def _persisted_secret() -> str:
+    """Ключ шифрования паролей ящиков.
+
+    Порядок: переменная окружения → файл рядом с БД → сгенерировать и сохранить.
+
+    Раньше отсутствие FORTEON_MAIL_SECRET полностью ломало подключение почты
+    (503), хотя ключ можно один раз создать самим: он нужен не для настройки
+    менеджером, а для того, чтобы пароль не лежал в базе открытым текстом.
+    Файл лежит вне git (`backend/data/` в .gitignore), права ограниченные.
+    """
+    configured = settings.mail_secret.strip()
+    if configured:
+        return configured
+    try:
+        existing = SECRET_FILE.read_text(encoding="ascii").strip()
+        if existing:
+            return existing
+    except OSError:
+        pass
+    generated = Fernet.generate_key().decode("ascii")
+    try:
+        SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SECRET_FILE.write_text(generated, encoding="ascii")
+        if os.name == "posix":
+            os.chmod(SECRET_FILE, 0o600)
+    except OSError:
+        # Каталог только для чтения: ключ всё равно рабочий, просто не переживёт
+        # перезапуск, и пароль придётся ввести заново. Это лучше, чем отказ.
+        log.warning("Почта: не удалось сохранить ключ в %s", SECRET_FILE)
+    return generated
 
 
 def _cipher() -> Fernet:
     try:
-        return Fernet(settings.mail_secret.encode("ascii"))
-    except ValueError:
-        raise _failure(503, "На сервере ForteOn нужно настроить FORTEON_MAIL_SECRET.")
+        return Fernet(_persisted_secret().encode("ascii"))
+    except (ValueError, TypeError):
+        raise _failure(
+            503,
+            "Ключ шифрования почты повреждён. Удалите backend/data/mail-secret.key "
+            "и подключите ящик заново.",
+        )
 
 
 @contextmanager

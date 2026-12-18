@@ -7,7 +7,12 @@
  *  - не срабатывать, когда фокус в поле ввода (иначе «n» в заметке
  *    улетит на /notes вместо текста);
  *  - N — новая заметка, / — поиск клиента, Ctrl+K — палитра;
- *  - Esc закрывает палитру (модалки уже умеют).
+ *  - Esc закрывает палитру (модалки уже умеют);
+ *  - палитра — единственное поле поиска: без выбора категории заранее,
+ *    ищет по имени, номеру договора, телефону в любом формате;
+ *  - при пустом поле показываем 3–5 недавних доступных объектов;
+ *  - запрос сохраняется между открытиями: менеджер возвращается к тому же
+ *    поиску, а не начинает с нуля.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -26,11 +31,15 @@ type PaletteItem = {
 
 type WorkspaceHit = {
   id: string;
+  kind: string;
   label: string;
+  type_label?: string;
+  object_name?: string;
   matched_field: string;
   matched_value: string;
   client_name: string;
   href: string;
+  recent?: boolean;
 };
 
 const NAV: { label: string; href: string }[] = [
@@ -45,6 +54,26 @@ const NAV: { label: string; href: string }[] = [
   { label: "Настройки", href: "/settings" },
   { label: "Помощь", href: "/help" },
 ];
+
+/** Последний запрос палитры: переживает закрытие и возврат на экран. */
+const LAST_QUERY_KEY = "forteon.palette.query";
+
+function readLastQuery(): string {
+  try {
+    return window.sessionStorage.getItem(LAST_QUERY_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeLastQuery(value: string): void {
+  try {
+    if (value) window.sessionStorage.setItem(LAST_QUERY_KEY, value);
+    else window.sessionStorage.removeItem(LAST_QUERY_KEY);
+  } catch {
+    /* приватный режим — просто не запоминаем */
+  }
+}
 
 function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -74,12 +103,18 @@ export default function CommandPalette() {
   useEffect(() => {
     const onOpen = () => {
       setOpen(true);
-      setQuery("");
+      // Возвращаем последний запрос, а не пустое поле: менеджер продолжает
+      // с того места, где остановился (требование этапа 3).
+      setQuery(readLastQuery());
       setActive(0);
     };
     window.addEventListener("forteon:palette", onOpen);
     return () => window.removeEventListener("forteon:palette", onOpen);
   }, []);
+
+  useEffect(() => {
+    writeLastQuery(term);
+  }, [term]);
 
   useEffect(() => {
     if (!open) return;
@@ -92,18 +127,20 @@ export default function CommandPalette() {
   }, [open]);
 
   useEffect(() => {
-    if (!open || term.length < 2) return;
+    if (!open) return;
+    // Пустой запрос тоже запрашиваем: сервер вернёт 3–5 недавних объектов.
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const data = await api<{ items: WorkspaceHit[] }>(`/workspace-search?q=${encodeURIComponent(term)}`, {
-          signal: controller.signal,
-        });
+        const data = await api<{ items: WorkspaceHit[] }>(
+          `/workspace-search?q=${encodeURIComponent(term)}`,
+          { signal: controller.signal },
+        );
         if (!controller.signal.aborted) setResults({ query: term, hits: data.items });
       } catch {
         if (!controller.signal.aborted) setResults({ query: term, hits: [], error: "Поиск недоступен. Попробуйте ещё раз." });
       }
-    }, 220);
+    }, term.length < 2 ? 0 : 220);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [open, term]);
 
@@ -119,10 +156,25 @@ export default function CommandPalette() {
 
     if (results?.query === term) {
       for (const hit of results.hits) {
+        // Для договора: «Договор № …» сверху, ниже — объект и тип.
+        // Остальные записи: название сверху, ниже — тип и объект.
+        const subtitle = hit.kind === "contract" || hit.recent
+          ? [hit.type_label, hit.object_name && hit.object_name !== hit.label ? hit.object_name : null]
+              .filter(Boolean)
+              .join(" · ")
+          : [
+              hit.matched_field,
+              hit.matched_value && hit.matched_value !== hit.label ? hit.matched_value : null,
+              hit.object_name && hit.object_name !== hit.label ? hit.object_name : null,
+            ]
+              .filter(Boolean)
+              .join(" · ");
         result.push({
-          id: hit.id, label: hit.label, group: "record", href: hit.href,
-          hint: [hit.matched_field, hit.matched_value === hit.label ? null : hit.matched_value,
-            hit.client_name === hit.label ? null : hit.client_name].filter(Boolean).join(" · "),
+          id: hit.id,
+          label: hit.label,
+          group: "record",
+          href: hit.href,
+          hint: subtitle,
         });
       }
     }
@@ -153,7 +205,7 @@ export default function CommandPalette() {
 
   const groups: { key: PaletteItem["group"]; label: string }[] = [
     { key: "nav", label: "Разделы" },
-    { key: "record", label: "Записи CRM" },
+    { key: "record", label: term ? "Записи CRM" : "Недавние объекты" },
   ];
 
   let index = -1;
@@ -215,7 +267,7 @@ export default function CommandPalette() {
         <div className="max-h-[50vh] overflow-y-auto p-1.5">
           {items.length === 0 ? (
             <p className="px-3 py-6 text-center text-[13px] text-[var(--muted)]">
-              {term.length < 2 ? "Введите минимум два символа." : results?.query !== term
+              {term.length === 1 ? "Введите минимум два символа." : results?.query !== term
                 ? "Ищу…" : results.error ?? "Ничего не нашлось."}
             </p>
           ) : (
@@ -239,15 +291,20 @@ export default function CommandPalette() {
                         className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[14px] transition-colors ${
                           isActive
                             ? "bg-[var(--primary-soft)] text-primary"
-                            : "text-ink hover:bg-[#f1f4f9]"
+                            : "text-ink hover:bg-[var(--surface-3)]"
                         }`}
                       >
-                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                        {item.hint && (
-                          <span title={item.hint} className="max-w-[47%] truncate text-[11.5px] text-[var(--muted)]">
-                            {item.hint}
-                          </span>
-                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{item.label}</span>
+                          {item.hint && (
+                            <span
+                              title={item.hint}
+                              className="mt-0.5 block truncate text-[11.5px] text-[var(--muted)]"
+                            >
+                              {item.hint}
+                            </span>
+                          )}
+                        </span>
                       </button>
                     );
                   })}
@@ -284,8 +341,10 @@ export function KeyboardShortcuts() {
       }
       if (isTyping(event.target)) return;
       if (event.key === "/") {
+        // Одно поле поиска: «/» открывает ту же палитру, а не отдельный
+        // поиск на странице клиентов.
         event.preventDefault();
-        router.push("/clients");
+        openPalette();
         return;
       }
       if (event.key.toLowerCase() === "n" && !event.altKey && !event.shiftKey) {

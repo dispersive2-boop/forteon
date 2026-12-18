@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { CreateTaskModal } from "@/components/CreateTaskModal";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -266,7 +265,6 @@ function ClientWorkspace() {
   const [history, setHistory] = useState<ClientHistoryEvent[]>([]);
   const [resolvedClientId, setResolvedClientId] = useState<string>();
   const loadRevision = useRef(0);
-  const [createTask, setCreateTask] = useState(false);
   const [copiedContact, setCopiedContact] = useState("");
   const [historyFilter, setHistoryFilter] = useState("all");
 
@@ -544,16 +542,17 @@ function ClientWorkspace() {
                 </span>
                 <span className="text-[12px] font-medium leading-none text-ink">Голосом</span>
               </Link>
-              <button
-                type="button"
-                onClick={() => setCreateTask(true)}
+              {/* Задачи формируются только из заметок (решение от 17.12.2026),
+                  поэтому вместо ручного создания ведём в заметки. */}
+              <Link
+                href={`/notes?client_id=${encodeURIComponent(clientId)}`}
                 className="forteon-action focus-ring group flex min-h-[44px] flex-col items-center justify-center gap-1.5 rounded-card bg-primary px-1 py-2.5 shadow-soft transition-transform hover:-translate-y-0.5 hover:bg-[var(--primary-hover)] hover:shadow-lift active:translate-y-0"
               >
                 <span className="grid h-8 w-8 place-items-center rounded-full bg-white/20 text-white transition-colors group-hover:bg-white/30">
                   <IconPlus />
                 </span>
-                <span className="text-[12px] font-medium leading-none text-white">Задача</span>
-              </button>
+                <span className="text-[12px] font-medium leading-none text-white">Заметка</span>
+              </Link>
             </div>
           </div>
           <div className="hidden flex-wrap gap-2 sm:flex">
@@ -562,15 +561,9 @@ function ClientWorkspace() {
               Записать голосом
             </Link>
             <Button variant="outline" onClick={() => setNoteOpen(true)}>Добавить заметку</Button>
-            <Button onClick={() => setCreateTask(true)}>Поставить задачу</Button>
           </div>
         </div>
       </Card>
-
-      {createTask && (
-        <CreateTaskModal initialClient={client} initialDate="" onClose={() => setCreateTask(false)}
-          onCreated={() => { setCreateTask(false); setTab("tasks"); void load(); }} />
-      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiCard label="Проекты" value={client.projects_count} />
@@ -630,7 +623,15 @@ function ClientWorkspace() {
                   <Button size="sm" variant="outline" onClick={() => void chat.open(nextStep.id)}>Открыть задачу</Button>
                 </div>
               ) : (
-                <Button size="sm" variant="outline" onClick={() => setCreateTask(true)}>Назначить следующий шаг</Button>
+                <p className="text-sm text-[var(--muted)]">
+                  Следующий шаг появится из новой заметки.{" "}
+                  <Link
+                    href={`/notes?client_id=${encodeURIComponent(clientId)}`}
+                    className="font-medium text-primary hover:underline"
+                  >
+                    Добавить заметку
+                  </Link>
+                </p>
               )}
             </Card>
             <Card>
@@ -675,7 +676,7 @@ function ClientWorkspace() {
                   { label: "Оплачено", value: finance?.paid ?? 0 },
                   { label: "Долг", value: finance?.debt ?? 0 },
                 ].map((item) => (
-                  <div key={item.label} className="rounded-control bg-[#f8fafd] px-3 py-2.5">
+                  <div key={item.label} className="rounded-control bg-[var(--surface-2)] px-3 py-2.5">
                     <p className="text-[11px] uppercase tracking-[0.03em] text-[var(--muted)]">{item.label}</p>
                     <p className="mt-1 text-[15px] font-semibold text-ink">
                       <MoneyValue value={item.value} compact />
@@ -799,7 +800,7 @@ function ClientWorkspace() {
                               })}
                             </span>
                             {note.task_count ? (
-                              <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] px-2 py-1 text-[11.5px] font-medium text-[#2563EB]">
+                              <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-[var(--primary-soft)] px-2 py-1 text-[11.5px] font-medium text-[var(--primary)]">
                                 {note.open_task_count
                                   ? `${note.open_task_count} в работе`
                                   : `${note.task_count} задач`}
@@ -815,7 +816,7 @@ function ClientWorkspace() {
                                 <li key={i} className="flex items-start gap-1.5 text-[12.5px] text-[var(--muted)]">
                                   <span
                                     className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
-                                      t.status === "open" ? "bg-[#2563EB]" : "bg-[#22C55E]"
+                                      t.status === "open" ? "bg-[var(--primary)]" : "bg-[#22C55E]"
                                     }`}
                                   />
                                   <span className={t.status === "open" ? "" : "line-through"}>{t.title}</span>
@@ -824,7 +825,7 @@ function ClientWorkspace() {
                             </ul>
                           ) : null}
                           {note.ai_error && (
-                            <p className="mt-2 rounded-lg bg-[#FEF2F2] px-2.5 py-1.5 text-[12px] text-[#EF4444]">
+                            <p className="mt-2 rounded-lg bg-[var(--danger-soft)] px-2.5 py-1.5 text-[12px] text-[#EF4444]">
                               {note.ai_error}
                             </p>
                           )}
@@ -1355,7 +1356,7 @@ function ProjectProvenanceBlock({ projectId }: { projectId: string }) {
 
 function ProjectBlock({ title, text }: { title: string; text: string | null }) {
   return (
-    <div className="rounded-control bg-[#f8fafd] px-3 py-2">
+    <div className="rounded-control bg-[var(--surface-2)] px-3 py-2">
       <p className="text-[10.5px] font-medium uppercase tracking-[0.04em] text-[var(--muted)]">{title}</p>
       <p className="mt-0.5 text-[12.5px] leading-snug text-ink">{text || "—"}</p>
     </div>

@@ -212,7 +212,7 @@ export default function ReportsPage() {
       </header>
 
       {error && (
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-2 rounded-card border border-[#f3c7cb] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13.5px] text-[var(--danger)]">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-2 rounded-card border border-[var(--danger)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13.5px] text-[var(--danger)]">
           <span className="min-w-0 flex-1">{error}</span>
           <button
             type="button"

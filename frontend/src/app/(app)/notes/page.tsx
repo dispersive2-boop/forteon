@@ -32,6 +32,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  Modal,
   ReviewChip,
   SectionTitle,
   Skeleton,
@@ -39,7 +40,7 @@ import {
   textareaClass,
 } from "@/components/ui";
 import { api, Note } from "@/lib/api";
-import { PRIORITY_LABELS, TASK_TYPE_LABELS, dateTimeRu, formatBytes, isOverdue, relativeDay } from "@/lib/format";
+import { PRIORITY_LABELS, TASK_TYPE_LABELS, dateRu, dateTimeRu, formatBytes, fuzzyDueLabel, isOverdue, relativeDay } from "@/lib/format";
 
 type PickerClient = {
   id: string;
@@ -67,6 +68,11 @@ type NoteTask = {
   event_kind?: "done" | "todo" | "waiting" | "unclear";
   actor?: "us" | "client";
   review_question?: string | null;
+  /** Размытые сроки: период или открытое условие. */
+  due_precision?: "exact" | "approx" | "open" | null;
+  due_phrase?: string | null;
+  due_period_start?: string | null;
+  due_period_end?: string | null;
 };
 
 type NoteCommitment = {
@@ -191,6 +197,10 @@ function NotesWorkspace() {
   const [picker, setPicker] = useState<PickerClient[]>([]);
   const [clientFilter, setClientFilter] = useState<{ id: string; name: string } | null>(null);
   const [notes, setNotes] = useState<FeedNote[]>([]);
+  /** Фильтр ленты: только актуальные (ручная отметка менеджера). */
+  const [actualOnly, setActualOnly] = useState(false);
+  /** id заметки, по которой сейчас сохраняется отметка «Актуальна». */
+  const [actualBusyId, setActualBusyId] = useState<string | null>(null);
   const [body, setBody] = useState("");
   const [loading, setLoading] = useState(true);
   const [pickerLoading, setPickerLoading] = useState(false);
@@ -207,6 +217,8 @@ function NotesWorkspace() {
   /** Если правим текст уже сохранённой заметки — держим её id (п.62). */
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [mobileStep, setMobileStep] = useState<"pick" | "write">("pick");
+  /** Выбор старой заметки: отправить в анализ или задать ей дату. */
+  const [oldNotesOpen, setOldNotesOpen] = useState(false);
 
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const [showText, setShowText] = useState(false);
@@ -230,10 +242,11 @@ function NotesWorkspace() {
       const params = new URLSearchParams({ limit: String(limit) });
       if (free) params.set("free", "true");
       else if (clientFilter) params.set("client_id", clientFilter.id);
+      if (actualOnly) params.set("actual", "true");
       if (before) params.set("before", before);
       return `/notes/feed?${params.toString()}`;
     },
-    [clientFilter, free],
+    [actualOnly, clientFilter, free],
   );
 
   const loadFirstPage = useCallback(async () => {
@@ -534,6 +547,66 @@ function NotesWorkspace() {
     [pollNote],
   );
 
+  /**
+   * «Актуальна» / «Снять отметку» — ручной флаг менеджера. Снятие убирает
+   * заметку из списка «Актуальные», но не удаляет её из истории и не зависит
+   * от ИИ и статусов задач. Сохраняется на сервере, переживает перезагрузку.
+   */
+  const toggleActual = useCallback(
+    async (note: FeedNote) => {
+      if (note.optimistic || actualBusyId === note.id) return;
+      // «Актуальные» — ручной список: true только после явной отметки.
+      const next = !(note.is_actual === true);
+      setActualBusyId(note.id);
+      setError(null);
+      setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, is_actual: next } : n)));
+      try {
+        const updated = await api<Note>(`/notes/${note.id}`, {
+          method: "PATCH",
+          body: { is_actual: next },
+        });
+        setNotes((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, is_actual: updated.is_actual ?? next } : n)),
+        );
+        if (actualOnly && !next) {
+          setNotes((prev) => prev.filter((n) => n.id !== note.id));
+        }
+      } catch (err) {
+        setNotes((prev) =>
+          prev.map((n) => (n.id === note.id ? { ...n, is_actual: !next } : n)),
+        );
+        setError(err instanceof Error ? err.message : "Не удалось сохранить отметку «Актуальна»");
+      } finally {
+        setActualBusyId(null);
+      }
+    },
+    [actualBusyId, actualOnly],
+  );
+
+  /**
+   * Старая заметка: разбор запускается только после явного действия менеджера.
+   * Ждём ответ сервера (а не опрос, как у новой заметки): разбор синхронный,
+   * и после него сразу перезагружаем ленту, чтобы показать новые задачи.
+   */
+  const analyzeOldNote = useCallback(
+    async (noteId: string) => {
+      await api(`/notes/${noteId}/reprocess`, { method: "POST" });
+      await loadFirstPage();
+      window.dispatchEvent(new Event("forteon:notifications"));
+    },
+    [loadFirstPage],
+  );
+
+  const saveOldNoteDate = useCallback(async (noteId: string, noteDate: string | null) => {
+    const updated = await api<Note>(`/notes/${noteId}`, {
+      method: "PATCH",
+      body: { note_date: noteDate },
+    });
+    setNotes((prev) =>
+      prev.map((n) => (n.id === noteId ? { ...n, note_date: updated.note_date ?? null } : n)),
+    );
+  }, []);
+
   const startCorrection = useCallback(
     (note: FeedNote) => {
       setCorrecting(note.id);
@@ -655,14 +728,21 @@ function NotesWorkspace() {
 
   return (
     <div className="mx-auto max-w-[1280px] lg:flex lg:flex-col">
-      <header className="mb-4 shrink-0">
-        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.026em] text-ink sm:text-[28px]">
-          {free ? "Свободная заметка" : "Заметки"}
-        </h1>
-        <p className="mt-1 max-w-2xl text-[14.5px] leading-relaxed text-[var(--muted)]">
-          {free ? "Надиктуйте планы и назовите объект в той же фразе, что и действие. Задачи появятся в планировщике."
-            : "Опишите, что уже сделано, что нужно сделать и чего ждёте от клиента."}
-        </p>
+      <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.026em] text-ink sm:text-[28px]">
+            {free ? "Свободная заметка" : "Заметки"}
+          </h1>
+          <p className="mt-1 max-w-2xl text-[14.5px] leading-relaxed text-[var(--muted)]">
+            {free ? "Надиктуйте планы и назовите объект в той же фразе, что и действие. Задачи появятся в планировщике."
+              : "Опишите, что уже сделано, что нужно сделать и чего ждёте от клиента."}
+          </p>
+        </div>
+        {!free && (
+          <Button type="button" variant="outline" size="md" onClick={() => setOldNotesOpen(true)}>
+            Старая заметка
+          </Button>
+        )}
       </header>
 
       <div className={`grid gap-4 lg:min-h-0 lg:flex-1 ${free ? "lg:grid-cols-1" : "lg:grid-cols-[280px_minmax(0,1fr)]"}`}>
@@ -695,7 +775,7 @@ function NotesWorkspace() {
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label="Сбросить поиск"
-                  className="focus-ring absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-md text-[var(--muted)] hover:bg-[#f1f4f9]"
+                  className="focus-ring absolute right-1.5 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-3)]"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
                     <path d="M18 6L6 18M6 6l12 12" />
@@ -711,8 +791,8 @@ function NotesWorkspace() {
                 onClick={() => chooseClient(null)}
                 className={`focus-ring h-11 min-h-[44px] rounded-lg px-2.5 text-[12.5px] font-medium transition-colors sm:h-8 sm:min-h-8 ${
                   clientFilter
-                    ? "bg-[#f1f4f9] text-[var(--muted)] hover:text-ink"
-                    : "bg-primary text-white"
+                    ? "bg-[var(--surface-3)] text-[var(--muted)] hover:text-ink"
+                    : "bg-primary text-[var(--on-primary)]"
                 }`}
               >
                 Все клиенты
@@ -761,12 +841,12 @@ function NotesWorkspace() {
                     className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2.5 text-left transition-colors ${
                       active
                         ? "bg-[var(--primary-soft)] ring-1 ring-[var(--primary)]"
-                        : "hover:bg-[#f7f9fc]"
+                        : "hover:bg-[var(--surface-2)]"
                     }`}
                   >
                     <span
                       className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-[12px] font-semibold ${
-                        active ? "bg-[var(--primary)] text-white" : "bg-[#eef2f8] text-[var(--muted)]"
+                        active ? "bg-[var(--primary)] text-white" : "bg-[var(--surface-3)] text-[var(--muted)]"
                       }`}
                     >
                       {client.name.slice(0, 2).toUpperCase()}
@@ -817,7 +897,7 @@ function NotesWorkspace() {
           )}
 
           {error && (
-            <div role="alert" className="mb-3 flex flex-wrap items-start justify-between gap-2 rounded-card border border-[#f3c7cb] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13.5px] text-[var(--danger)]">
+            <div role="alert" className="mb-3 flex flex-wrap items-start justify-between gap-2 rounded-card border border-[var(--danger)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13.5px] text-[var(--danger)]">
               <span className="min-w-0 flex-1">{error}</span>
               <button
                 type="button"
@@ -920,7 +1000,7 @@ function NotesWorkspace() {
                 {uploads.map((file, index) => (
                   <span
                     key={`${file.name}-${index}`}
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#eef2f8] px-2.5 py-1 text-[11.5px] text-[var(--muted)]"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--surface-3)] px-2.5 py-1 text-[11.5px] text-[var(--muted)]"
                   >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                       <path d="M21 11.5a8.4 8.4 0 01-8.5 8.5 8.5 8.5 0 01-3.9-.9L3 21l1.9-5.6A8.5 8.5 0 1121 11.5z" />
@@ -994,13 +1074,45 @@ function NotesWorkspace() {
           </Card>
 
           {/* ------------------------------------------------------- лента */}
-          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 lg:order-1 lg:shrink-0">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 lg:order-1 lg:shrink-0">
             <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-ink">Лента</h2>
-            <span className="text-[12.5px] text-[var(--muted)]">
-              {notes.length > 0
-                ? `Заметки: ${notes.length} · Задачи: ${derivedCount}`
-                : null}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Фильтр заметок"
+                className="flex rounded-control border border-[var(--border-strong)] bg-[var(--surface-2)] p-0.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed={!actualOnly}
+                  onClick={() => setActualOnly(false)}
+                  className={`focus-ring h-9 min-h-[44px] rounded-[7px] px-3 text-[12.5px] font-medium transition-colors sm:h-8 sm:min-h-8 ${
+                    !actualOnly
+                      ? "bg-[var(--primary-soft)] text-[var(--primary)] ring-1 ring-inset ring-[var(--primary)]/25"
+                      : "text-[var(--muted)] hover:text-ink"
+                  }`}
+                >
+                  Все
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={actualOnly}
+                  onClick={() => setActualOnly(true)}
+                  className={`focus-ring h-9 min-h-[44px] rounded-[7px] px-3 text-[12.5px] font-medium transition-colors sm:h-8 sm:min-h-8 ${
+                    actualOnly
+                      ? "bg-[var(--primary-soft)] text-[var(--primary)] ring-1 ring-inset ring-[var(--primary)]/25"
+                      : "text-[var(--muted)] hover:text-ink"
+                  }`}
+                >
+                  Актуальные
+                </button>
+              </div>
+              <span className="text-[12.5px] text-[var(--muted)]">
+                {notes.length > 0
+                  ? `Заметки: ${notes.length} · Задачи: ${derivedCount}`
+                  : null}
+              </span>
+            </div>
           </div>
 
           <div aria-label="Лента заметок" className="min-h-0 lg:order-2 lg:flex-1 lg:pr-2">
@@ -1012,11 +1124,28 @@ function NotesWorkspace() {
               />
             ) : notes.length === 0 ? (
               <EmptyState
-                title={clientFilter && !free ? "У этого клиента заметок нет" : "Заметок пока нет"}
+                title={
+                  actualOnly
+                    ? "Актуальных заметок нет"
+                    : clientFilter && !free
+                      ? "У этого клиента заметок нет"
+                      : "Заметок пока нет"
+                }
                 description={
-                  free ? "Надиктуйте или напишите первый план." : clientFilter
-                    ? "Создайте первую заметку для этого клиента."
-                    : "Выберите клиента, чтобы создать заметку."
+                  actualOnly
+                    ? "Снимите фильтр, чтобы увидеть всю историю заметок."
+                    : free
+                      ? "Надиктуйте или напишите первый план."
+                      : clientFilter
+                        ? "Создайте первую заметку для этого клиента."
+                        : "Выберите клиента, чтобы создать заметку."
+                }
+                action={
+                  actualOnly ? (
+                    <Button variant="outline" size="sm" onClick={() => setActualOnly(false)}>
+                      Показать все заметки
+                    </Button>
+                  ) : undefined
                 }
               />
             ) : (
@@ -1032,6 +1161,8 @@ function NotesWorkspace() {
                     note={note}
                     onReprocess={reprocess}
                     onCorrect={startCorrection}
+                    onToggleActual={() => void toggleActual(note)}
+                    actualBusy={actualBusyId === note.id}
                   />
                 ))}
 
@@ -1046,6 +1177,8 @@ function NotesWorkspace() {
                     note={note}
                     onReprocess={reprocess}
                     onCorrect={startCorrection}
+                    onToggleActual={() => void toggleActual(note)}
+                    actualBusy={actualBusyId === note.id}
                   />
                 ))}
 
@@ -1067,7 +1200,166 @@ function NotesWorkspace() {
           </div>
         </div>
       </div>
+
+      <OldNotesModal
+        open={oldNotesOpen}
+        onClose={() => setOldNotesOpen(false)}
+        onAnalyze={analyzeOldNote}
+        onDateSaved={saveOldNoteDate}
+      />
     </div>
+  );
+}
+
+/* -------------------------------------------------- выбор старой заметки */
+
+/**
+ * «Старая заметка» (решение владельца от 17.12.2026): задачи формируются
+ * только из заметок, но заметки, созданные раньше, можно выбрать вручную —
+ * отправить их текст в анализ или задать им дату, от которой считаются
+ * относительные сроки («завтра», «в пятницу»).
+ */
+function OldNotesModal({
+  open,
+  onClose,
+  onAnalyze,
+  onDateSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onAnalyze: (noteId: string) => Promise<void>;
+  onDateSaved: (noteId: string, noteDate: string | null) => Promise<void>;
+}) {
+  const [search, setSearch] = useState("");
+  const [items, setItems] = useState<FeedNote[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [dateDrafts, setDateDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const timer = setTimeout(async () => {
+      try {
+        const query = new URLSearchParams({ limit: "40" });
+        if (search.trim()) query.set("q", search.trim());
+        const data = await api<{ items: FeedNote[] }>(`/notes/feed?${query.toString()}`);
+        if (!cancelled) setItems(data.items);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Не удалось загрузить заметки");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, search]);
+
+  async function saveDate(note: FeedNote, analyzeAfter: boolean) {
+    const value = (dateDrafts[note.id] ?? note.note_date ?? "").trim();
+    if (!value) {
+      setError("Выберите дату заметки.");
+      return;
+    }
+    setBusyId(note.id);
+    setError(null);
+    try {
+      await onDateSaved(note.id, value);
+      if (analyzeAfter) await onAnalyze(note.id);
+      setItems((prev) => prev.map((n) => (n.id === note.id ? { ...n, note_date: value } : n)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось сохранить дату");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function analyze(note: FeedNote) {
+    setBusyId(note.id);
+    setError(null);
+    try {
+      await onAnalyze(note.id);
+      setItems((prev) => prev.map((n) => (n.id === note.id ? { ...n, ai_status: "ok" } : n)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось отправить заметку в анализ");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <Modal open={open} title="Старая заметка: анализ и дата" onClose={onClose}>
+      <p className="mb-3 text-[13px] leading-relaxed text-[var(--muted)]">
+        Задачи по-прежнему берутся только из заметок. Здесь можно выбрать заметку,
+        созданную раньше, и запустить её разбор заново или задать ей дату — от неё
+        посчитаются относительные сроки вроде «завтра» и «в пятницу».
+      </p>
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Поиск по тексту заметки"
+        aria-label="Поиск старой заметки"
+        className={inputClass}
+      />
+      {error && <p className="mt-2 text-[12.5px] text-[var(--danger)]">{error}</p>}
+      <div className="mt-3 max-h-[52vh] space-y-2 overflow-y-auto pr-1">
+        {loading && items.length === 0 && <Skeleton className="h-16" />}
+        {!loading && items.length === 0 && (
+          <p className="py-4 text-center text-[13px] text-[var(--muted)]">Заметок не найдено.</p>
+        )}
+        {items.map((note) => {
+          const busy = busyId === note.id;
+          const dateValue = dateDrafts[note.id] ?? note.note_date ?? "";
+          return (
+            <div key={note.id} className="rounded-control border border-[var(--border)] p-2.5">
+              <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-[var(--muted)]">
+                <span className="font-medium text-ink">{note.client_name ?? "Клиент"}</span>
+                <span>{dateTimeRu(note.created_at)}</span>
+                {note.source_type === "import" && <Badge tone="neutral">импорт</Badge>}
+                {note.note_date && <Badge tone="primary">дата заметки: {dateRu(note.note_date)}</Badge>}
+              </div>
+              <p className="mb-2 line-clamp-3 whitespace-pre-wrap text-[13px] leading-snug text-ink [overflow-wrap:anywhere]">
+                {note.body}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  value={dateValue}
+                  onChange={(e) => setDateDrafts((prev) => ({ ...prev, [note.id]: e.target.value }))}
+                  aria-label="Дата заметки"
+                  className="h-9 rounded-lg border border-[var(--border-strong)] bg-surface px-2 text-[13px] text-ink"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={busy}
+                  onClick={() => void saveDate(note, false)}
+                >
+                  Сохранить дату
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={busy}
+                  onClick={() => void saveDate(note, true)}
+                >
+                  Дата и разобрать
+                </Button>
+                <Button size="sm" loading={busy} onClick={() => void analyze(note)}>
+                  В анализ
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </Modal>
   );
 }
 
@@ -1077,10 +1369,14 @@ function NoteCard({
   note,
   onReprocess,
   onCorrect,
+  onToggleActual,
+  actualBusy = false,
 }: {
   note: FeedNote;
   onReprocess: (id: string) => void;
   onCorrect: (note: FeedNote) => void;
+  onToggleActual?: () => void;
+  actualBusy?: boolean;
 }) {
   const state = aiState(note);
   const tasks = note.tasks ?? [];
@@ -1105,6 +1401,7 @@ function NoteCard({
     setDraftType(task.type in TASK_TYPE_LABELS ? task.type : "other");
     setDraftActor(task.actor ?? "us");
   }
+  const isActual = note.is_actual === true;
   const [savingEdit, setSavingEdit] = useState(false);
   /** п.23: решение по предложенной задаче — id задачи, которую сейчас решаем. */
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -1181,7 +1478,7 @@ function NoteCard({
   }
 
   return (
-    <article className="rounded-card border border-[var(--border)] bg-surface p-3.5 shadow-soft">
+    <article className="rounded-card border border-[var(--border)] bg-surface p-3.5 shadow-soft transition-colors">
       <header className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
         <Link
           href={`/clients/${note.client_id}`}
@@ -1190,6 +1487,14 @@ function NoteCard({
           {note.client_name ?? "Клиент"}
         </Link>
         <span className="text-[12px] text-[var(--muted)]">{dateTimeRu(note.created_at)}</span>
+        {note.note_date && (
+          <span
+            title="Дата, к которой относится заметка: от неё считаются относительные сроки"
+            className="shrink-0 rounded-full bg-[var(--primary-soft)] px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-primary"
+          >
+            дата заметки: {dateRu(note.note_date)}
+          </span>
+        )}
         {note.source_type === "voice" && <Badge tone="neutral">голос</Badge>}
         {state && (
           <Badge tone={state.tone}>
@@ -1212,6 +1517,39 @@ function NoteCard({
             }`}
           >
             {note.used_fallback ? "локальные правила" : "AI"}
+          </span>
+        )}
+        {realId && onToggleActual && (
+          <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
+            {isActual && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--primary-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--primary)]">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+                Актуальна
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={actualBusy}
+              aria-pressed={isActual}
+              title={
+                isActual
+                  ? "Снять отметку «Актуальна»: заметка останется в истории"
+                  : "Отметить заметку актуальной (ручной список)"
+              }
+              onClick={onToggleActual}
+              className={`focus-ring inline-flex h-8 min-h-[44px] items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors disabled:opacity-50 sm:min-h-8 ${
+                isActual
+                  ? "border-[var(--border-strong)] bg-surface text-[var(--muted)] hover:border-primary hover:text-primary"
+                  : "border-[var(--primary)]/35 bg-[var(--primary-soft)] text-[var(--primary)] hover:brightness-95"
+              }`}
+            >
+              {actualBusy && (
+                <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              )}
+              {isActual ? "Снять отметку" : "Актуальна"}
+            </button>
           </span>
         )}
       </header>
@@ -1280,7 +1618,7 @@ function NoteCard({
           </summary>
           <div className="mt-2 space-y-1.5">
           {tasks.filter((task) => task.status !== "deleted").map((task) => (
-            <div key={task.id} className="rounded-control bg-[#f8fafd] px-2.5 py-2">
+            <div key={task.id} className="rounded-control bg-[var(--surface-2)] px-2.5 py-2">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span
                   aria-hidden
@@ -1353,8 +1691,36 @@ function NoteCard({
                     до {relativeDay(`${task.due_date}T00:00:00Z`).toLowerCase()}
                   </span>
                 )}
+                {(() => {
+                  // Размытый срок показываем как период/условие, а не как дату:
+                  // «после Нового года» — не дедлайн 1 января.
+                  const fuzzy = fuzzyDueLabel(task);
+                  if (!fuzzy) return null;
+                  const range =
+                    fuzzy.kind === "approx" && task.due_period_start && task.due_period_end
+                      ? `${dateRu(task.due_period_start)} — ${dateRu(task.due_period_end)}`
+                      : null;
+                  return (
+                    <span
+                      title={
+                        fuzzy.kind === "open"
+                          ? `Условие из заметки: «${task.source_quote ?? fuzzy.text}». Точной даты нет — уточните срок, когда понадобится напоминание.`
+                          : `Примерный период из заметки: «${task.source_quote ?? fuzzy.text}». Точная дата не назначена.`
+                      }
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11.5px] font-medium ${
+                        fuzzy.kind === "open"
+                          ? "bg-[var(--info-soft)] text-[var(--info)]"
+                          : "bg-[var(--warning-soft)] text-[var(--warning)]"
+                      }`}
+                    >
+                      {fuzzy.kind === "open" ? "условие: " : "период: "}
+                      {fuzzy.text}
+                      {range ? ` (${range})` : ""}
+                    </span>
+                  );
+                })()}
                 {task.event_kind === "waiting" ? (
-                  <span className="shrink-0 rounded-full bg-[#fff1d6] px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#8a6410]">
+                  <span className="shrink-0 rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[var(--warning)]">
                     {task.actor === "client" ? "ждём клиента" : "ждём"}
                   </span>
                 ) : null}
@@ -1446,7 +1812,7 @@ function NoteCard({
           {commitments.map((commitment, index) => (
             <div key={`${commitment.description}-${index}`} className="rounded-control bg-[#fffdf5] px-2.5 py-2">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#B45309]">
+                <span className="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[var(--warning)]">
                   {commitment.promised_by === "us" ? "наше обещание" : "обещание клиента"}
                 </span>
                 <span className="min-w-0 flex-1 break-words text-[13px] text-ink">

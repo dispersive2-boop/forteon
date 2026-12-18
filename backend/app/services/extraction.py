@@ -29,8 +29,8 @@ from ..models import (
     utcnow,
 )
 from .notifications import upsert_reminder
-from .ai import ExtractionResult, extract, make_dedupe_key
-from .dates import to_date
+from .ai import ExtractionResult, extract, make_dedupe_key, normalize_title
+from .dates import get_tz, to_date, utc_naive
 
 
 def ensure_dedupe(task: Task) -> None:
@@ -75,14 +75,24 @@ def _match_target(
 
 def run_extraction(db: Session, note: Note, author: User) -> ExtractionResult:
     """Синхронный прогон AI для заметки. Возвращает результат и сохраняет задачи."""
-    note_moment = note.created_at or utcnow()
     tz_name = note.note_timezone or author.timezone
+    # Дата заметки важнее момента её создания: для старой заметки менеджер
+    # может задать дату вручную, и относительные сроки («завтра», «в пятницу»)
+    # считаются именно от неё. Не задана — берём момент создания (как раньше).
+    if note.note_date is not None:
+        local_moment = datetime(
+            note.note_date.year, note.note_date.month, note.note_date.day,
+            10, 0, tzinfo=get_tz(tz_name),
+        )
+        note_moment = utc_naive(local_moment)
+    else:
+        note_moment = note.created_at or utcnow()
+    if note_moment.tzinfo is None:
+        note_moment = note_moment.replace(tzinfo=timezone.utc)
 
     note.ai_status = "queued"
     db.flush()
 
-    if note_moment.tzinfo is None:
-        note_moment = note_moment.replace(tzinfo=timezone.utc)
     result = extract(note.body, note_moment, tz_name)
 
     ai_run = AIRun(
@@ -125,9 +135,24 @@ def run_extraction(db: Session, note: Note, author: User) -> ExtractionResult:
             )
         )
     )
+    # Повторный разбор той же заметки после смены её даты (решение владельца
+    # от 17.12.2026): сроки задач считаются заново, поэтому ключ с датой
+    # изменился бы и плодил копии. Ищем уже созданные по этой заметке задачи
+    # по формулировке и обновляем им срок вместо создания дубля.
+    existing_by_title = {
+        normalize_title(task.title): task
+        for task in db.scalars(
+            select(Task).where(Task.source_note_id == note.id, Task.deleted_at.is_(None))
+        )
+    }
 
     for item in result.tasks:
         key = make_dedupe_key(note.client_id, item.title, item.due_at, note.id)
+        same_title = existing_by_title.get(normalize_title(item.title))
+        if same_title is not None:
+            _refresh_due(same_title, item, tz_name)
+            existing.add(key)
+            continue
         if key in existing:
             continue
         existing.add(key)
@@ -163,6 +188,10 @@ def run_extraction(db: Session, note: Note, author: User) -> ExtractionResult:
             review_question=item.review_question if needs_review else None,
             event_kind=item.event_kind or "todo",
             actor=item.actor or "us",
+            due_precision=item.due_precision,
+            due_phrase=item.due_phrase,
+            due_period_start=item.due_period_start,
+            due_period_end=item.due_period_end,
             dedupe_key=key,
             description=item.due_reason if item.due_reason else None,
         )
@@ -247,6 +276,49 @@ def run_extraction(db: Session, note: Note, author: User) -> ExtractionResult:
     result.needs_review = result.needs_review or []
     db.flush()
     return result
+
+
+def _refresh_due(task: Task, item, tz_name: str) -> None:
+    """Обновляет срок уже существующей задачи из той же заметки.
+
+    Менеджер мог задать заметке дату (например, 20.11.2026) и запустить
+    разбор — относительные сроки («завтра», «в пятницу») пересчитываются от
+    неё. Без обновления задача осталась бы со старым сроком, а ключ
+    дедупликации с новой датой создал бы вторую копию.
+
+    Срок меняем только когда новый разбор его знает: если модель/правила
+    дату не нашли, вручную поставленный срок не затираем. Размытые сроки
+    (период/условие) обновляем всегда: точной даты у них нет намеренно.
+    """
+    precision = getattr(item, "due_precision", None)
+    if precision in ("approx", "open"):
+        task.due_precision = precision
+        task.due_phrase = getattr(item, "due_phrase", None)
+        task.due_period_start = getattr(item, "due_period_start", None)
+        task.due_period_end = getattr(item, "due_period_end", None)
+        task.conditional = bool(getattr(item, "conditional", False))
+        task.due_at = None
+        task.due_date = None
+        task.dedupe_key = make_dedupe_key(task.client_id, task.title, None, task.source_note_id)
+        if not task.description and item.due_reason:
+            task.description = item.due_reason
+        return
+
+    if item.due_at is None:
+        return
+    new_date = to_date(item.due_at, tz_name)
+    if task.due_at == item.due_at and task.due_date == new_date:
+        return
+    task.due_at = item.due_at
+    task.due_date = new_date
+    task.due_precision = precision or "exact"
+    task.due_phrase = getattr(item, "due_phrase", None)
+    task.due_period_start = getattr(item, "due_period_start", None)
+    task.due_period_end = getattr(item, "due_period_end", None)
+    task.conditional = bool(getattr(item, "conditional", False))
+    task.dedupe_key = make_dedupe_key(task.client_id, task.title, item.due_at, task.source_note_id)
+    if not task.description and item.due_reason:
+        task.description = item.due_reason
 
 
 def _related(a: str, b: str) -> bool:

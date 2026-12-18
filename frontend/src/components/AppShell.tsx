@@ -3,16 +3,15 @@
 /**
  * Каркас приложения: сайдбар + верхняя панель + область контента.
  *
- * DESIGN TASKS v2.1:
- *  §1 (п.1-3, 8, 10): сайдбар фиксирован 232-248px и #111827;
- *      топбар 64-72px с названием страницы, поиском, уведомлениями,
- *      профилем и кнопкой «Новая заметка»; горизонтальной прокрутки нет;
- *      на узком экране панель — выдвижной drawer.
- *  §2 (п.11-18): строгий порядок пунктов, БЕЗ подписей-подсказок,
- *      активный пункт — синяя подложка, иконки 20px с единой толщиной,
- *      счётчик просрочек у «Планировщик» только при наличии,
- *      внизу аватар + имя + выход, «Администрирование» только админу,
- *      «Проекты» отдельным пунктом не выводим.
+ * Десктопный макет Мари (1440):
+ *  - боковая 222px, тёмная #111d2a, подпись раздела, активный пункт #193938
+ *    с акцентным текстом #59dfc5;
+ *  - верхняя панель 65px: хлебные крошки «Рабочее пространство › …»,
+ *    одно поле поиска (открывает палитру), колокольчик, «Новая заметка»;
+ *  - поля 36px, спокойный холст.
+ *
+ * Мобильная компоновка прежняя: выдвижной сайдбар, заголовок страницы
+ * в топбаре, нижняя навигация MobileNav, размеры контролов не уменьшены.
  */
 
 import Link, { useLinkStatus } from "next/link";
@@ -33,6 +32,7 @@ import {
   IconReports,
   IconSearch,
   IconSettings,
+  IconSpark,
   IconToday,
 } from "@/components/icons";
 import { ForteOnBrand } from "@/components/ForteOnBrand";
@@ -41,17 +41,13 @@ import { NotificationsBell } from "@/components/NotificationsBell";
 import Onboarding from "@/components/Onboarding";
 import { api, TodayPayload } from "@/lib/api";
 
-/**
- * Строгий порядок из макета (§2). Подписи-подсказки удалены (п.11):
- * они дублировали название и мешали быстрому сканированию.
- */
+/** Порядок разделов из макета. Подписи-подсказки не выводим. */
 const NAV_ITEMS = [
-  { href: "/free-note", label: "Свободная заметка", Icon: IconPlus },
   { href: "/today", label: "Сегодня", Icon: IconToday },
   { href: "/planner", label: "Планировщик", Icon: IconPlanner, badge: "overdue" as const },
   { href: "/clients", label: "Клиенты", Icon: IconClients },
   { href: "/notes", label: "Заметки", Icon: IconNotes },
-  { href: "/mail", label: "Форти и почта", Icon: IconNotes },
+  { href: "/mail", label: "Форти", Icon: IconSpark },
   { href: "/finance", label: "Финансы", Icon: IconFinance },
   { href: "/reports", label: "Отчёты", Icon: IconReports },
   { href: "/settings", label: "Настройки", Icon: IconSettings },
@@ -60,7 +56,7 @@ const NAV_ITEMS = [
 ];
 
 const PAGE_TITLES: Record<string, string> = {
-  "/mail": "Форти и почта",
+  "/mail": "Форти",
   "/free-note": "Свободная заметка",
   "/today": "Сегодня",
   "/planner": "Планировщик",
@@ -99,19 +95,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     previousPath.current = pathname;
     if (!changed || document.documentElement.dataset.motion === "off" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const animation = mainRef.current?.animate([
-      { opacity: 0.82, transform: "translateY(7px)" },
+      { opacity: 0.86, transform: "translateY(5px)" },
       { opacity: 1, transform: "translateY(0)" },
     ], {
-      duration: 240,
+      duration: 180,
       easing: "cubic-bezier(.2, .7, .3, 1)",
     });
     return () => animation?.cancel();
   }, [pathname]);
-  /**
-   * П.128: статус сети виден интерфейсу. navigator.onLine не идеален, но
-   * даёт честный сигнал при обрыве; запросы всё равно упадут с ошибкой,
-   * а менеджер увидит причину, а не «что-то пошло не так».
-   */
+
+  /** Статус сети виден интерфейсу: менеджер понимает, почему не сохраняется. */
   const [online, setOnline] = useState(true);
 
   useEffect(() => {
@@ -125,11 +118,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  /*
-    Пункт 6: выдвижное меню закрывается по Esc. Раньше на телефоне
-    единственным способом был тап по затемнению — с клавиатуры (планшет,
-    внешняя клавиатура) меню не закрывалось вообще.
-  */
   useEffect(() => {
     if (!mobileOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -141,7 +129,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const items = NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === "admin");
 
-  /** Пункт 14: счётчик просрочек у «Планировщик», обновляется без перезагрузки. */
   const refreshOverdue = useCallback(async () => {
     try {
       const data = await api<TodayPayload>("/tasks/today");
@@ -154,6 +141,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (user?.id) void refreshOverdue();
   }, [refreshOverdue, pathname, user?.id]);
+
+  const openPalette = () =>
+    window.dispatchEvent(new CustomEvent("forteon:palette"));
 
   if (!user) return <div className="min-h-dvh bg-canvas" />;
 
@@ -169,17 +159,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         />
       )}
 
-      {/* Пункт 1: ширина 232-248px, цвет #111827; пункт 17 — скроллится только навигация */}
+      {/* Боковая навигация: на десктопе 222px, на мобильном — выдвижной drawer */}
       <aside
         id="forteon-sidebar"
         data-open={mobileOpen}
-        className="forteon-sidebar fixed inset-y-0 left-0 z-50 flex w-[240px] shrink-0 flex-col border-r border-white/10 bg-[var(--sidebar)] md:sticky md:top-0 md:h-dvh"
+        className="forteon-sidebar fixed inset-y-0 left-0 z-50 flex w-[240px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] md:sticky md:top-0 md:h-dvh md:w-[222px]"
       >
-        <div className="flex h-[68px] shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3">
+        <div className="flex h-[68px] shrink-0 items-center justify-between gap-2 px-3 md:h-[65px] md:px-4">
           <Link
             href="/today"
             onClick={() => setMobileOpen(false)}
-            className="focus-ring flex min-h-[44px] items-center rounded-lg px-1.5 transition-colors hover:bg-white/10"
+            className="focus-ring flex min-h-[44px] items-center rounded-lg px-1 transition-opacity hover:opacity-90"
             aria-label="ForteOn — на главную"
           >
             <ForteOnBrand />
@@ -187,7 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="focus-ring grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white md:hidden"
+            className="focus-ring grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--sidebar-muted)] hover:bg-white/10 hover:text-white md:hidden"
             aria-label="Закрыть боковое меню"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -197,40 +187,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2" aria-label="Основная навигация">
-          {items.map(({ href, label, Icon, badge }) => {
-            const active = pathname === href || pathname.startsWith(`${href}/`);
-            const showBadge = badge === "overdue" && overdue > 0;
-            return (
-              <Link
-                key={href}
-                href={href}
-                onClick={() => setMobileOpen(false)}
-                aria-current={active ? "page" : undefined}
-                className={`forteon-nav-link focus-ring relative flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-[14px] font-medium transition-colors ${
-                  active
-                    ? "bg-[#2563EB] text-white"
-                    : "text-[#CBD5E1] hover:bg-white/8 hover:text-white"
-                }`}
-              >
-                {/* Пункт 13: иконки 20px, единая толщина штриха */}
-                <span className="forteon-nav-icon grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-white/10">
-                  <Icon size={20} />
-                </span>
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                <SidebarLinkProgress />
-                {showBadge && (
-                  <span className="shrink-0 rounded-full bg-[#EF4444] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
-                    {overdue}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto px-2 pb-2 pt-3 md:px-3" aria-label="Основная навигация">
+          <p className="mb-2 hidden px-2 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--sidebar-muted)] md:block">
+            Рабочее пространство
+          </p>
+          <div className="space-y-0.5">
+            {items.map(({ href, label, Icon, badge }) => {
+              const active = pathname === href || pathname.startsWith(`${href}/`);
+              const showBadge = badge === "overdue" && overdue > 0;
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  onClick={() => setMobileOpen(false)}
+                  aria-current={active ? "page" : undefined}
+                  className={`forteon-nav-link focus-ring relative flex h-11 items-center gap-2.5 rounded-[9px] px-2.5 text-[14px] font-medium transition-colors md:h-10 ${
+                    active
+                      ? "bg-[var(--sidebar-active)] text-[var(--accent)]"
+                      : "text-[var(--sidebar-muted)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--sidebar-ink)]"
+                  }`}
+                >
+                  <Icon size={18} className="shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  <SidebarLinkProgress />
+                  {showBadge && (
+                    <span className="shrink-0 rounded-full bg-[var(--danger)] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                      {overdue}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </div>
         </nav>
 
-        {/* Пункт 15: аватар, имя и выход внизу */}
-        <div className="shrink-0 border-t border-white/10 px-2.5 py-3">
+        <div className="shrink-0 border-t border-white/10 px-2.5 py-3 md:px-3">
           {user && (
             <div className="flex items-center gap-2 rounded-lg px-1 py-1">
               <UserBadge user={user} />
@@ -238,7 +229,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 onClick={signOut}
                 title="Выйти из аккаунта"
                 aria-label="Выйти из аккаунта"
-                className="focus-ring grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[#6B7280] transition-colors hover:bg-white/10 hover:text-white"
+                className="focus-ring grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--sidebar-muted)] transition-colors hover:bg-white/10 hover:text-white md:h-9 md:w-9"
               >
                 <IconLogout size={18} />
               </button>
@@ -248,12 +239,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 max-w-full flex-1 flex-col">
-        {/* Пункт 3: топбар 64-72px — название страницы, поиск, уведомления, профиль, «Новая заметка» */}
-        <header className="sticky top-0 z-20 flex h-[68px] shrink-0 items-center gap-2 border-b border-[var(--border)] bg-surface/95 px-3 backdrop-blur md:px-6">
+        <header className="sticky top-0 z-20 flex h-[68px] shrink-0 items-center gap-2 border-b border-[var(--border)] bg-surface/95 px-3 md:h-[65px] md:gap-3 md:px-9">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="focus-ring grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[#F1F5F9] md:hidden"
+            className="focus-ring grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] md:hidden"
             aria-label="Открыть меню"
             aria-controls="forteon-sidebar"
             aria-expanded={mobileOpen}
@@ -263,18 +253,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </svg>
           </button>
 
-          {/*
-            Не <h1>: настоящий h1 живёт в контенте страницы. Иначе на экране
-            оказывалось два заголовка первого уровня (п.122 — доступность),
-            а название дублировалось в топбаре и в теле (п.11).
-            На мобильном показываем короткий контекст, на десктопе — пусто.
-          */}
+          {/* Мобильный заголовок страницы */}
           <span key={pathname} className="forteon-page-title min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.02em] text-ink md:hidden">
             {pageTitle(pathname)}
           </span>
-          <span className="hidden min-w-0 flex-1 md:block" aria-hidden />
 
-          {/* П.128: состояние сети видно всегда, а не только при обрыве */}
+          {/* Десктопные хлебные крошки */}
+          <nav aria-label="Хлебные крошки" className="hidden min-w-0 flex-1 items-center gap-2 text-[13px] md:flex">
+            <span className="shrink-0 text-[var(--muted)]">Рабочее пространство</span>
+            <span aria-hidden className="shrink-0 text-[var(--border-strong)]">›</span>
+            <span className="truncate font-medium text-ink">{pageTitle(pathname)}</span>
+          </nav>
+
           <span
             role="status"
             aria-live="polite"
@@ -290,58 +280,60 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {online ? "онлайн" : "нет сети"}
           </span>
 
-          <Link
-            href="/clients#client-search"
-            className="focus-ring hidden h-10 items-center gap-2 rounded-lg border border-[var(--border-strong)] px-3 text-[13.5px] font-medium text-[var(--muted)] transition-colors hover:border-primary hover:text-primary lg:flex"
+          {/* Одно поле поиска: открывает палитру */}
+          <button
+            type="button"
+            onClick={openPalette}
+            title="Поиск по CRM (Ctrl+K)"
+            aria-label="Поиск по CRM"
+            className="focus-ring hidden h-10 items-center gap-2 rounded-control border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] text-[var(--muted)] transition-colors hover:border-[var(--muted)] hover:text-ink lg:inline-flex lg:w-[300px] xl:w-[340px]"
           >
-            <IconSearch size={16} />
-            Поиск клиента
-          </Link>
+            <IconSearch size={16} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate text-left">Клиент, договор, телефон</span>
+            <kbd className="shrink-0 rounded border border-[var(--border)] bg-surface px-1.5 py-0.5 text-[10.5px] leading-none text-[var(--muted)]">
+              Ctrl K
+            </kbd>
+          </button>
 
           <NotificationsBell overdue={overdue} />
 
           <button
             type="button"
-            onClick={() => window.dispatchEvent(new CustomEvent("forteon:palette"))}
+            onClick={openPalette}
             title="Командная палитра (Ctrl+K)"
             aria-label="Командная палитра"
-            className="focus-ring hidden h-10 shrink-0 items-center gap-2 rounded-lg px-2.5 text-[13.5px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-ink md:inline-flex"
+            className="focus-ring hidden h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-ink lg:hidden md:inline-flex"
           >
-            Команды
-            <kbd className="hidden rounded border border-[var(--border)] px-1 text-[11px] xl:inline">Ctrl K</kbd>
+            <IconSearch size={18} />
           </button>
 
           <Link
             href="/notes"
-            className="focus-ring flex h-11 min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-[13.5px] font-semibold text-white transition-colors hover:bg-[var(--primary-hover)] sm:h-10 sm:min-h-10 sm:px-4"
+            className="focus-ring flex h-11 min-h-[44px] shrink-0 items-center gap-1.5 rounded-control bg-primary px-3 text-[13.5px] font-semibold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)] sm:h-10 sm:min-h-10 sm:px-4"
           >
-            <IconPlus size={17} strokeWidth={2.4} />
+            <IconPlus size={17} strokeWidth={2} />
             <span className="hidden sm:inline">Новая заметка</span>
             <span className="sm:hidden">Заметка</span>
           </Link>
         </header>
 
-        {/* П.128: при обрыве сети менеджер сразу видит, почему не сохраняется */}
         {!online && (
           <div
             role="alert"
-            className="mx-3 mt-3 rounded-control border border-[#f3c7cb] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] leading-snug text-[var(--danger)] md:mx-6"
+            className="mx-3 mt-3 rounded-control border border-[var(--danger)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] leading-snug text-[var(--danger)] md:mx-9"
           >
             Нет соединения с интернетом. Изменения не сохранятся, пока сеть не
             вернётся — текст заметки останется в редакторе.
           </div>
         )}
 
-        {/* Пункт 10: никакой горизонтальной прокрутки всего приложения */}
-        <main ref={mainRef} className="min-w-0 max-w-full flex-1 px-3 pb-24 pt-4 md:px-6 md:pb-8 md:pt-6">
+        <main ref={mainRef} className="min-w-0 max-w-full flex-1 px-3 pb-24 pt-4 md:px-9 md:pb-9 md:pt-7">
           {children}
         </main>
       </div>
 
-      {/* §8 (п.92-94): отдельная мобильная навигация с центральной кнопкой микрофона */}
       <MobileNav overdue={overdue} />
 
-      {/* v1.2: палитра, хоткеи, онбординг */}
       <CommandPalette />
       <KeyboardShortcuts />
       <Onboarding />

@@ -81,6 +81,13 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("review_question", "TEXT"),
         ("event_kind", "VARCHAR(16) DEFAULT 'todo' NOT NULL"),
         ("actor", "VARCHAR(16) DEFAULT 'us' NOT NULL"),
+        # «Жду до…» — дата, до которой ждём клиента.
+        ("waiting_until", "DATE"),
+        # Размытые сроки: точность, исходная фраза, границы периода.
+        ("due_precision", "VARCHAR(16)"),
+        ("due_phrase", "VARCHAR(255)"),
+        ("due_period_start", "DATE"),
+        ("due_period_end", "DATE"),
     ],
     # п.23 «30 идей»: время утреннего дайджеста у пользователя.
     "users": [
@@ -90,6 +97,16 @@ _ADDED_COLUMNS: dict[str, list[tuple[str, str]]] = {
     # ALTER TABLE ... ADD COLUMN с NULL безопасен для существующих строк.
     "contracts": [
         ("invoice_id", "VARCHAR(36)"),
+    ],
+    # Дата, к которой относится заметка (для разбора старых заметок)
+    # и ручная отметка «Актуальна».
+    # ВАЖНО: старые БД, куда колонка уже добавлялась с DEFAULT 1, не
+    # переписываются массово: отличие «по умолчанию» от «явной» отметки
+    # хранит actual_marked_at (NULL — отметка не подтверждена вручную).
+    "notes": [
+        ("note_date", "DATE"),
+        ("is_actual", "BOOLEAN DEFAULT 0 NOT NULL"),
+        ("actual_marked_at", "DATETIME"),
     ],
 }
 

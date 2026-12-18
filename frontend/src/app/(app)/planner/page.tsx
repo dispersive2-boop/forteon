@@ -18,7 +18,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
-import { CreateTaskModal } from "@/components/CreateTaskModal";
 import { IconPlus } from "@/components/icons";
 
 import {
@@ -41,6 +40,7 @@ import {
   dateRu,
   dateTimeRu,
   relativeDay,
+  fuzzyDueLabel,
 } from "@/lib/format";
 
 /* ------------------------------------------------------------------ утилиты */
@@ -149,13 +149,13 @@ export default function PlannerPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("open");
   const [clientFilter, setClientFilter] = useState<string>("all");
   const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
 
-  const [createOpen, setCreateOpen] = useState(false);
   const [reschedule, setReschedule] = useState<Task | null>(null);
   const [newDate, setNewDate] = useState<string>("");
   const [savingDate, setSavingDate] = useState(false);
@@ -523,14 +523,6 @@ export default function PlannerPage() {
     setClientFilter("all");
   }
 
-  function showCreatedTask(task: Task) {
-    setTasks((previous) => [task, ...previous.filter((item) => item.id !== task.id)]);
-    resetFilters();
-    setView("day");
-    setAnchor(task.due_date ?? todayISO());
-    setCreateOpen(false);
-  }
-
   /* ------------------------------------------------------------- разметка */
   return (
     <div className="mx-auto max-w-[1240px]">
@@ -545,32 +537,51 @@ export default function PlannerPage() {
             {overdue.length > 0 ? ` · ${overdue.length} просрочено` : ""}
           </p>
         </div>
-        <Button type="button" onClick={() => setCreateOpen(true)} disabled={loading}>
-          <IconPlus size={18} />
-          Новая задача
-        </Button>
+        <span className="rounded-control border border-[var(--border)] bg-surface px-3 py-1.5 text-[12.5px] font-medium text-[var(--muted)]">
+          {openInPeriod} {openInPeriod === 1 ? "задача" : "задач"}
+        </span>
       </header>
 
-      <details className="mb-3 rounded-control border border-[var(--border)] bg-surface px-3 py-2 text-sm text-[var(--muted)]">
-        <summary className="focus-ring cursor-pointer font-medium text-ink">Как задачи попадают в планировщик</summary>
-        <div className="mt-2 space-y-1.5 leading-relaxed">
-          <p>Задачу можно создать вручную или получить из заметки. «Отправить смету завтра» появится в календаре, «Проверить документы» — в списке без срока.</p>
-          <p>«Ждём оплату от клиента» — задача контроля. «Уже отправил смету» остаётся в истории. Если из заметки неясно, выполнено ли действие, оно попадёт в «Уточнить».</p>
-          <Link href="/notes" className="inline-block font-medium text-primary hover:underline">Открыть заметки</Link>
+      {/* Один ряд периода: стрелки, «Сегодня», вид, период, фильтры */}
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-card border border-[var(--border)] bg-surface px-2 py-2 sm:px-3">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setAnchor(toISO(shiftPeriod(view, anchorDate, -1)))}
+            aria-label="Предыдущий период"
+            className="focus-ring grid h-11 w-11 place-items-center rounded-control border border-[var(--border-strong)] text-[var(--muted)] transition-colors hover:border-primary hover:text-primary sm:h-9 sm:w-9"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 5l-7 7 7 7" />
+            </svg>
+          </button>
+          <Button variant="outline" size="sm" onClick={() => setAnchor(todayISO())}>
+            Сегодня
+          </Button>
+          <button
+            type="button"
+            onClick={() => setAnchor(toISO(shiftPeriod(view, anchorDate, 1)))}
+            aria-label="Следующий период"
+            className="focus-ring grid h-11 w-11 place-items-center rounded-control border border-[var(--border-strong)] text-[var(--muted)] transition-colors hover:border-primary hover:text-primary sm:h-9 sm:w-9"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
         </div>
-      </details>
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-card border border-[var(--border)] bg-surface p-2 sm:p-3">
-        <div role="group" aria-label="Вид планировщика" className="flex rounded-control border border-[var(--border-strong)] bg-surface p-0.5">
+        <span className="hidden h-6 w-px bg-[var(--border)] sm:block" aria-hidden />
+
+        <div role="group" aria-label="Вид планировщика" className="flex rounded-control border border-[var(--border-strong)] bg-[var(--surface-2)] p-0.5">
           {VIEWS.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => setView(item.key)}
               aria-pressed={view === item.key}
-              className={`focus-ring h-11 min-h-[44px] rounded-[9px] px-3 text-[13px] font-medium transition-colors sm:h-9 sm:min-h-9 ${
+              className={`focus-ring h-11 min-h-[44px] rounded-[7px] px-3 text-[13px] font-medium transition-colors sm:h-8 sm:min-h-8 ${
                 view === item.key
-                  ? "bg-primary text-white"
+                  ? "bg-[var(--primary-soft)] text-[var(--primary)] ring-1 ring-inset ring-[var(--primary)]/25"
                   : "text-[var(--muted)] hover:text-ink"
               }`}
             >
@@ -578,107 +589,101 @@ export default function PlannerPage() {
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setAnchor(toISO(shiftPeriod(view, anchorDate, -1)))}
-            aria-label="Предыдущий период"
-            className="focus-ring grid h-11 w-11 place-items-center rounded-control border border-[var(--border-strong)] text-[var(--muted)] transition-colors hover:border-primary hover:text-primary sm:h-10 sm:w-10"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-          </button>
-          <Button variant="outline" size="md" onClick={() => setAnchor(todayISO())}>
-            Сегодня
-          </Button>
-          <button
-            type="button"
-            onClick={() => setAnchor(toISO(shiftPeriod(view, anchorDate, 1)))}
-            aria-label="Следующий период"
-            className="focus-ring grid h-11 w-11 place-items-center rounded-control border border-[var(--border-strong)] text-[var(--muted)] transition-colors hover:border-primary hover:text-primary sm:h-10 sm:w-10"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-              <path d="M9 18l6-6-6-6" />
-            </svg>
-          </button>
-        </div>
-      </div>
 
-      {/* Фильтры: тип, приоритет, статус, клиент (п.73) */}
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <select
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-          aria-label="Тип задачи"
-          className={`${inputClass} !h-10 !w-auto min-w-[130px]`}
-        >
-          <option value="all">Все типы</option>
-          {Object.entries(TASK_TYPE_LABELS).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={priorityFilter}
-          onChange={(e) => setPriorityFilter(e.target.value)}
-          aria-label="Приоритет"
-          className={`${inputClass} !h-10 !w-auto min-w-[130px]`}
-        >
-          <option value="all">Любой приоритет</option>
-          {Object.entries(PRIORITY_LABELS).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          aria-label="Статус"
-          className={`${inputClass} !h-10 !w-auto min-w-[130px]`}
-        >
-          <option value="open">Открытые</option>
-          <option value="done">Закрытые</option>
-          <option value="all">Все</option>
-        </select>
-
-        <select
-          value={clientFilter}
-          onChange={(e) => setClientFilter(e.target.value)}
-          aria-label="Клиент"
-          className={`${inputClass} !h-10 !w-auto min-w-[160px] max-w-[240px]`}
-        >
-          <option value="all">Все клиенты</option>
-          {clients.map((client) => (
-            <option key={client.id} value={client.id}>
-              {client.name}
-            </option>
-          ))}
-        </select>
-
-        {activeFilters > 0 && (
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="focus-ring h-10 rounded-control px-2.5 text-[13px] font-medium text-primary underline decoration-dotted"
-          >
-            Сбросить ({activeFilters})
-          </button>
-        )}
+        <span className="text-[13px] font-medium text-ink">{range.label}</span>
 
         <div className="flex-1" />
 
+        <button
+          type="button"
+          onClick={() => setFiltersOpen((v) => !v)}
+          aria-expanded={filtersOpen}
+          aria-controls="planner-filters"
+          className={`focus-ring inline-flex h-11 min-h-[44px] items-center gap-1.5 rounded-control border px-3 text-[13px] font-medium transition-colors sm:h-9 sm:min-h-9 ${
+            filtersOpen || activeFilters > 0
+              ? "border-primary bg-[var(--primary-soft)] text-[var(--primary)]"
+              : "border-[var(--border-strong)] text-[var(--muted)] hover:text-ink"
+          }`}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M4 6h16M4 12h16M4 18h16M8 4v4M15 10v4M11 16v4" />
+          </svg>
+          Фильтры{activeFilters > 0 ? ` · ${activeFilters}` : ""}
+        </button>
+
         <Link
           href="/today"
-          className="focus-ring inline-flex h-11 min-h-[44px] items-center gap-1.5 rounded-control px-2.5 text-[13px] font-medium text-[var(--muted)] hover:text-primary sm:h-10 sm:min-h-10"
+          className="focus-ring hidden h-9 items-center rounded-control px-2.5 text-[13px] font-medium text-[var(--muted)] hover:text-primary sm:inline-flex"
         >
           Открыть «Сегодня»
         </Link>
+
+        <Link href="/notes" className="focus-ring hidden h-9 items-center gap-1.5 rounded-control px-2.5 text-[13px] font-medium text-primary hover:underline md:inline-flex">
+          <IconPlus size={16} />
+          Заметка → задачи
+        </Link>
       </div>
+
+      {filtersOpen && (
+        <div id="planner-filters" className="mb-3 flex flex-wrap items-center gap-2 rounded-card border border-[var(--border)] bg-surface px-3 py-2.5">
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            aria-label="Тип задачи"
+            className={`${inputClass} !h-10 !w-auto min-w-[130px]`}
+          >
+            <option value="all">Все типы</option>
+            {Object.entries(TASK_TYPE_LABELS).map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+
+          <select
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}
+            aria-label="Приоритет"
+            className={`${inputClass} !h-10 !w-auto min-w-[130px]`}
+          >
+            <option value="all">Любой приоритет</option>
+            {Object.entries(PRIORITY_LABELS).map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="Статус"
+            className={`${inputClass} !h-10 !w-auto min-w-[130px]`}
+          >
+            <option value="open">Открытые</option>
+            <option value="done">Закрытые</option>
+            <option value="all">Все</option>
+          </select>
+
+          <select
+            value={clientFilter}
+            onChange={(e) => setClientFilter(e.target.value)}
+            aria-label="Клиент"
+            className={`${inputClass} !h-10 !w-auto min-w-[160px] max-w-[240px]`}
+          >
+            <option value="all">Все клиенты</option>
+            {clients.map((client) => (
+              <option key={client.id} value={client.id}>{client.name}</option>
+            ))}
+          </select>
+
+          {activeFilters > 0 && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="focus-ring h-10 rounded-control px-2.5 text-[13px] font-medium text-primary underline decoration-dotted"
+            >
+              Сбросить ({activeFilters})
+            </button>
+          )}
+        </div>
+      )}
 
       {selected.size > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-card border border-[var(--primary)] bg-[var(--primary-soft)] px-3 py-2.5">
@@ -710,7 +715,7 @@ export default function PlannerPage() {
       )}
 
       {error && (
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-2 rounded-card border border-[#f3c7cb] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13.5px] text-[var(--danger)]">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-2 rounded-card border border-[var(--danger)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13.5px] text-[var(--danger)]">
           <span className="min-w-0 flex-1">{error}</span>
           <button
             type="button"
@@ -738,24 +743,12 @@ export default function PlannerPage() {
               }}>Открыть список без срока</Button>
             </div>
           )}
-          {!error && periodTasks.length === 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-[var(--border)] bg-surface px-3 py-2 text-sm">
-              <p className="text-[var(--muted)]">{activeFilters ? "Нет задач по выбранным фильтрам за этот период." : "На этот период задач с датой нет."}</p>
-              {activeFilters > 0 ? (
-                <Button variant="outline" size="sm" onClick={resetFilters}>Сбросить фильтры</Button>
-              ) : nextScheduled ? (
-                <Button variant="outline" size="sm" onClick={() => { setAnchor(nextScheduled); setView("day"); }}>
-                  Ближайшая задача ({dateRu(nextScheduled)})
-                </Button>
-              ) : null}
-            </div>
-          )}
 
           {/* Просрочка и «Уточнить» видны в любом режиме (п.74) */}
           {(overdue.length > 0 || reviewCount > 0) && (
             <div className="flex flex-wrap gap-2">
               {overdue.length > 0 && (
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-card border border-[#f3c7cb] bg-[var(--danger-soft)] px-3 py-2">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-card border border-[var(--danger)] bg-[var(--danger-soft)] px-3 py-2">
                   <Badge tone="danger">{overdue.length}</Badge>
                   <span className="min-w-0 flex-1 text-[13px] leading-snug text-[var(--danger)]">
                     просрочено — сроки уже прошли
@@ -775,7 +768,7 @@ export default function PlannerPage() {
               {reviewCount > 0 && (
                 <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-card border border-[#f1dfae] bg-[var(--warning-soft)] px-3 py-2">
                   <Badge tone="warning">{reviewCount}</Badge>
-                  <span className="min-w-0 flex-1 text-[13px] leading-snug text-[#8a6410]">
+                  <span className="min-w-0 flex-1 text-[13px] leading-snug text-[var(--warning)]">
                     требуют уточнения
                   </span>
                   {/* Без этой кнопки задачи без срока были видны только в режиме
@@ -788,7 +781,7 @@ export default function PlannerPage() {
                       setAnchor(task?.due_date ?? today);
                       setView("day");
                     }}
-                    className="focus-ring inline-flex h-8 min-h-[44px] items-center rounded-lg border border-[#d9c07a] px-2.5 text-[12.5px] font-medium text-[#8a6410] transition-colors hover:bg-[#f6e8bd] sm:min-h-0"
+                    className="focus-ring inline-flex h-8 min-h-[44px] items-center rounded-lg border border-[#d9c07a] px-2.5 text-[12.5px] font-medium text-[var(--warning)] transition-colors hover:bg-[#f6e8bd] sm:min-h-0"
                   >
                     Показать и задать срок
                   </button>
@@ -854,11 +847,42 @@ export default function PlannerPage() {
             />
           )}
 
-          {view !== "day" && openInPeriod === 0 && overdue.length === 0 && (
+          {view !== "day" && openInPeriod === 0 && overdue.length === 0 && periodTasks.length === 0 && (
             <Card>
               <EmptyState
-                title="На этот период задач нет"
-                description="Выберите другой период или добавьте задачу из карточки клиента."
+                title={activeFilters > 0 ? "Нет задач по выбранным фильтрам" : "На этот период задач нет"}
+                description={
+                  activeFilters > 0
+                    ? "Измените фильтры или сбросьте их, чтобы увидеть задачи периода."
+                    : "Выберите другой период, откройте ближайшую задачу или добавьте новую из заметки."
+                }
+                action={
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {activeFilters > 0 && (
+                      <Button variant="outline" size="sm" onClick={resetFilters}>
+                        Сбросить фильтры ({activeFilters})
+                      </Button>
+                    )}
+                    {nextScheduled && activeFilters === 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setAnchor(nextScheduled);
+                          setView("day");
+                        }}
+                      >
+                        Ближайшая задача ({dateRu(nextScheduled)})
+                      </Button>
+                    )}
+                    <Link
+                      href="/notes"
+                      className="focus-ring inline-flex h-8 items-center rounded-control px-3 text-[13px] font-medium text-primary hover:underline"
+                    >
+                      Новая заметка →
+                    </Link>
+                  </div>
+                }
               />
             </Card>
           )}
@@ -866,15 +890,6 @@ export default function PlannerPage() {
       )}
 
       {/* Перенос срока — диалог, а не drag-and-drop (п.76) */}
-      {createOpen && (
-        <CreateTaskModal
-          initialClient={clients.find((client) => client.id === clientFilter)}
-          initialDate={view === "day" ? anchor : ""}
-          onClose={() => setCreateOpen(false)}
-          onCreated={showCreatedTask}
-        />
-      )}
-
       <Modal
         open={Boolean(reschedule)}
         title="Перенести задачу"
@@ -1012,7 +1027,7 @@ export default function PlannerPage() {
                   {chat.notes.map((note) => (
                     <div
                       key={note.id}
-                      className="rounded-control border border-[var(--border)] bg-[#f8fafd] px-2.5 py-2"
+                      className="rounded-control border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2"
                     >
                       <div className="mb-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] text-[var(--muted)]">
                         <span>{dateTimeRu(note.created_at)}</span>
@@ -1206,7 +1221,7 @@ function DayView({
                 type="button"
                 onClick={() => setShowAllUndated((v) => !v)}
                 aria-expanded={showAllUndated}
-                className="focus-ring inline-flex h-8 items-center rounded-lg border border-[var(--border-strong)] px-2.5 text-[12px] font-medium text-ink transition-colors hover:bg-[#eef2f8]"
+                className="focus-ring inline-flex h-8 items-center rounded-lg border border-[var(--border-strong)] px-2.5 text-[12px] font-medium text-ink transition-colors hover:bg-[var(--surface-3)]"
               >
                 {showAllUndated
                   ? `Свернуть до ${UNDATED_PREVIEW}`
@@ -1245,72 +1260,109 @@ function WeekView({
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
 
   return (
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
-      {days.map((day) => {
-        const iso = toISO(day);
-        const list = byDate.get(iso) ?? [];
-        const isToday = iso === today;
-        return (
-          <div
-            key={iso}
-            className={`min-w-0 rounded-card border bg-surface p-2.5 shadow-soft ${
-              isToday ? "border-primary" : "border-[var(--border)]"
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => onPickDay(iso)}
-              className="focus-ring mb-1.5 flex min-h-[44px] w-full items-center justify-between gap-1 rounded px-0.5"
+    <Card padded={false} className="overflow-hidden">
+      <div className="grid grid-cols-1 sm:grid-cols-7">
+        {days.map((day) => {
+          const iso = toISO(day);
+          const list = byDate.get(iso) ?? [];
+          const isToday = iso === today;
+          const isWeekend = day.getDay() === 0 || day.getDay() === 6;
+          return (
+            <div
+              key={iso}
+              className={`flex min-w-0 flex-col border-b border-[var(--border)] last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0 ${
+                isToday ? "bg-[var(--primary-soft)]/35" : isWeekend ? "bg-[var(--surface-2)]/60" : ""
+              }`}
             >
-              <span className={`text-[12.5px] font-semibold ${isToday ? "text-primary" : "text-ink"}`}>
-                {WEEKDAYS[(day.getDay() + 6) % 7]}, {day.getDate()}
-              </span>
-              {list.length > 0 && (
-                <span className="text-[11.5px] text-[var(--muted)]">{list.length}</span>
-              )}
-            </button>
-
-            {list.length === 0 ? (
-              <p className="py-2 text-[11.5px] text-[#6B7280]">пусто</p>
-            ) : (
-              <div className="space-y-1">
-                {list.slice(0, 6).map((task) => (
-                  <button
-                    key={task.id}
-                    type="button"
-                    onClick={() => onReschedule(task)}
-                    title={`${task.title}${task.client_name ? ` · ${task.client_name}` : ""}`}
-                    className={`block min-h-[44px] w-full break-words rounded-md px-1.5 py-1.5 text-left text-[12px] leading-snug transition-colors hover:bg-[#f1f4f9] ${
-                      task.status === "done"
-                        ? "text-[var(--muted)] line-through"
-                        : task.priority === "critical"
-                          ? "text-[var(--danger)]"
-                          : "text-ink"
+              <button
+                type="button"
+                onClick={() => onPickDay(iso)}
+                className="focus-ring flex min-h-[44px] items-center justify-between gap-1 border-b border-[var(--border)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-2)]"
+              >
+                <span className="flex items-baseline gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--muted)]">
+                    {WEEKDAYS[(day.getDay() + 6) % 7]}
+                  </span>
+                  <span
+                    className={`tabular inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-[12.5px] font-semibold ${
+                      isToday ? "bg-primary text-[var(--on-primary)]" : "text-ink"
                     }`}
                   >
-                    {timeOf(task.due_at) && (
-                      <span className="tabular mr-1 text-[11px] text-[var(--muted)]">
-                        {timeOf(task.due_at)}
-                      </span>
+                    {day.getDate()}
+                  </span>
+                </span>
+                {list.length > 0 && (
+                  <span className="tabular rounded-full bg-[var(--surface-3)] px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-[var(--muted)]">
+                    {list.length}
+                  </span>
+                )}
+              </button>
+
+              <div className="flex flex-1 flex-col gap-1 p-1.5">
+                {list.length === 0 ? (
+                  <span className="px-1 py-2 text-[11.5px] text-[var(--muted)]/70">—</span>
+                ) : (
+                  <>
+                    {list.slice(0, 6).map((task) => {
+                      const tone =
+                        task.status === "done"
+                          ? "border-[var(--border-strong)]"
+                          : task.priority === "critical"
+                            ? "border-[var(--danger)]"
+                            : task.priority === "high"
+                              ? "border-[var(--warning)]"
+                              : "border-primary";
+                      return (
+                        <button
+                          key={task.id}
+                          type="button"
+                          onClick={() => onReschedule(task)}
+                          title={`${task.title}${task.client_name ? ` · ${task.client_name}` : ""}`}
+                          className={`block w-full min-w-0 break-words rounded-[7px] border-l-2 bg-[var(--surface-2)] px-2 py-1.5 text-left transition-colors hover:bg-[var(--surface-3)] ${tone}`}
+                        >
+                          <span className="flex items-baseline gap-1">
+                            {timeOf(task.due_at) && (
+                              <span className="tabular shrink-0 text-[10.5px] font-medium text-[var(--muted)]">
+                                {timeOf(task.due_at)}
+                              </span>
+                            )}
+                            <span
+                              className={`min-w-0 text-[12px] leading-snug ${
+                                task.status === "done"
+                                  ? "text-[var(--muted)] line-through"
+                                  : task.priority === "critical"
+                                    ? "font-medium text-[var(--danger)]"
+                                    : "text-ink"
+                              }`}
+                            >
+                              {task.title}
+                            </span>
+                          </span>
+                          {task.client_name && (
+                            <span className="mt-0.5 block truncate text-[10.5px] text-[var(--muted)]">
+                              {task.client_name}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {list.length > 6 && (
+                      <button
+                        type="button"
+                        onClick={() => onPickDay(iso)}
+                        className="focus-ring flex min-h-[32px] items-center px-1 text-[11.5px] font-medium text-primary hover:underline"
+                      >
+                        ещё {list.length - 6}
+                      </button>
                     )}
-                    {task.title}
-                  </button>
-                ))}
-                {list.length > 6 && (
-                  <button
-                    type="button"
-                    onClick={() => onPickDay(iso)}
-                    className="focus-ring flex min-h-[44px] items-center text-[11.5px] font-medium text-primary hover:underline"
-                  >
-                    ещё {list.length - 6}
-                  </button>
+                  </>
                 )}
               </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
+            </div>
+          );
+        })}
+      </div>
+    </Card>
   );
 }
 
@@ -1336,7 +1388,7 @@ function MonthView({
 
   return (
     <Card padded={false} className="overflow-hidden">
-      <div className="grid grid-cols-7 border-b border-[var(--border)] bg-[#f8fafd]">
+      <div className="grid grid-cols-7 border-b border-[var(--border)] bg-[var(--surface-2)]">
         {WEEKDAYS.map((day) => (
           <div
             key={day}
@@ -1357,7 +1409,7 @@ function MonthView({
           const isPast = valid && iso < today;
 
           if (!valid) {
-            return <div key={index} className="min-h-[76px] border-b border-r border-[var(--border)] bg-[#fbfcfe]" />;
+            return <div key={index} className="min-h-[76px] border-b border-r border-[var(--border)] bg-[var(--surface-2)]" />;
           }
 
           return (
@@ -1365,7 +1417,7 @@ function MonthView({
               key={index}
               type="button"
               onClick={() => onPickDay(iso)}
-              className={`focus-ring min-h-[76px] border-b border-r border-[var(--border)] p-1.5 text-left transition-colors hover:bg-[#f7f9fc] ${
+              className={`focus-ring min-h-[76px] border-b border-r border-[var(--border)] p-1.5 text-left transition-colors hover:bg-[var(--surface-2)] ${
                 isToday ? "bg-[var(--primary-soft)]" : ""
               }`}
             >
@@ -1382,7 +1434,7 @@ function MonthView({
                     className={`rounded-full px-1 py-0.5 text-[10.5px] font-semibold leading-none ${
                       isPast
                         ? "bg-[var(--danger-soft)] text-[var(--danger)]"
-                        : "bg-[#eef2f8] text-[var(--muted)]"
+                        : "bg-[var(--surface-3)] text-[var(--muted)]"
                     }`}
                   >
                     {open.length}
@@ -1527,7 +1579,7 @@ function TaskLine({
 
   return (
     <div
-      className={`group relative flex items-start gap-2 rounded-control px-1 py-1.5 transition-colors hover:bg-[#f8fafd] ${
+      className={`group relative flex items-start gap-2 rounded-control px-1 py-1.5 transition-colors hover:bg-[var(--surface-2)] ${
         selected ? "bg-[var(--primary-soft)] ring-1 ring-[var(--primary)]" : ""
       }`}
     >
@@ -1541,7 +1593,7 @@ function TaskLine({
           title="Выбрать для массового действия"
           className={`focus-ring my-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-lg border transition-colors ${
             selected
-              ? "border-primary bg-primary text-white"
+              ? "border-primary bg-primary text-[var(--on-primary)]"
               : "border-[var(--border-strong)] text-transparent hover:border-primary"
           }`}
         >
@@ -1609,7 +1661,7 @@ function TaskLine({
                 task.priority === "critical"
                   ? "font-medium text-[var(--danger)]"
                   : task.priority === "high"
-                    ? "font-medium text-[#B45309]"
+                    ? "font-medium text-[var(--warning)]"
                     : ""
               }
             >
@@ -1617,8 +1669,30 @@ function TaskLine({
             </span>
           )}
           {!done && task.due_date && <span>{relativeDay(`${task.due_date}T00:00:00Z`).toLowerCase()}</span>}
+          {!done && (() => {
+            const fuzzy = fuzzyDueLabel(task);
+            if (!fuzzy) return null;
+            const range =
+              fuzzy.kind === "approx" && task.due_period_start && task.due_period_end
+                ? `${dateRu(task.due_period_start)} — ${dateRu(task.due_period_end)}`
+                : null;
+            return (
+              <span
+                title={task.source_quote ? `Из заметки: «${task.source_quote}»` : undefined}
+                className={`rounded-full px-1.5 py-0.5 text-[11px] font-medium ${
+                  fuzzy.kind === "open"
+                    ? "bg-[var(--info-soft)] text-[var(--info)]"
+                    : "bg-[var(--warning-soft)] text-[var(--warning)]"
+                }`}
+              >
+                {fuzzy.kind === "open" ? "условие: " : "период: "}
+                {fuzzy.text}
+                {range ? ` (${range})` : ""}
+              </span>
+            );
+          })()}
           {task.event_kind === "waiting" && (
-            <span className="rounded-full bg-[#fff1d6] px-1.5 py-0.5 text-[11px] font-semibold text-[#8a6410]">
+            <span className="rounded-full bg-[var(--warning-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--warning)]">
               {task.actor === "client" ? "ждём клиента" : "ждём"}
             </span>
           )}
@@ -1627,7 +1701,7 @@ function TaskLine({
 
         {/* п.14: конкретный вопрос вместо безликого «Уточнить срок» */}
         {task.needs_review && task.review_question && (
-          <p className="mt-1 text-[12px] leading-snug text-[#8a6410]">{task.review_question}</p>
+          <p className="mt-1 text-[12px] leading-snug text-[var(--warning)]">{task.review_question}</p>
         )}
 
         {/* п.17: исходная фраза — видно, из чего родилась задача */}
@@ -1649,7 +1723,7 @@ function TaskLine({
               type="button"
               onClick={() => onDecide(task.id, "accept")}
               disabled={busy}
-              className="focus-ring inline-flex h-8 items-center rounded-lg bg-[var(--primary-soft)] px-2.5 text-[12px] font-medium text-primary transition-colors hover:bg-[#dce8fb] disabled:opacity-50"
+              className="focus-ring inline-flex h-8 items-center rounded-lg bg-[var(--primary-soft)] px-2.5 text-[12px] font-medium text-primary transition-colors hover:brightness-95 disabled:opacity-50"
             >
               Принять
             </button>
@@ -1657,7 +1731,7 @@ function TaskLine({
               type="button"
               onClick={onReschedule}
               disabled={busy}
-              className="focus-ring inline-flex h-8 items-center rounded-lg border border-[var(--border-strong)] px-2.5 text-[12px] font-medium text-ink transition-colors hover:bg-[#eef2f8] disabled:opacity-50"
+              className="focus-ring inline-flex h-8 items-center rounded-lg border border-[var(--border-strong)] px-2.5 text-[12px] font-medium text-ink transition-colors hover:bg-[var(--surface-3)] disabled:opacity-50"
             >
               Задать срок
             </button>
@@ -1665,7 +1739,7 @@ function TaskLine({
               type="button"
               onClick={() => onDecide(task.id, "reject")}
               disabled={busy}
-              className="focus-ring inline-flex h-8 items-center rounded-lg px-2.5 text-[12px] font-medium text-[var(--muted)] transition-colors hover:bg-[#eef2f8] hover:text-[var(--danger)] disabled:opacity-50"
+              className="focus-ring inline-flex h-8 items-center rounded-lg px-2.5 text-[12px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-[var(--danger)] disabled:opacity-50"
             >
               Отклонить
             </button>
@@ -1678,7 +1752,7 @@ function TaskLine({
           <button
             type="button"
             onClick={onReschedule}
-            className="focus-ring h-8 rounded-lg px-2 text-[12px] font-medium text-[var(--muted)] transition-colors hover:bg-[#eef2f8] hover:text-primary"
+            className="focus-ring h-8 rounded-lg px-2 text-[12px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-primary"
           >
             Перенести
           </button>
@@ -1688,7 +1762,7 @@ function TaskLine({
             type="button"
             onClick={onReopen}
             disabled={busy}
-            className="focus-ring h-8 rounded-lg px-2 text-[12px] font-medium text-[var(--muted)] transition-colors hover:bg-[#eef2f8] hover:text-primary disabled:opacity-50"
+            className="focus-ring h-8 rounded-lg px-2 text-[12px] font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-3)] hover:text-primary disabled:opacity-50"
           >
             Вернуть
           </button>

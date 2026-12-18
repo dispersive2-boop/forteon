@@ -3,10 +3,11 @@
 /** Базовые UI-примитивы ForteOn. Маленькие, без внешних зависимостей. */
 
 import Link from "next/link";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   compactMoney,
+  fuzzyDueLabel,
   isOverdue,
   money,
   PRIORITY_LABELS,
@@ -25,11 +26,12 @@ type ButtonProps = {
 
 const BUTTON_VARIANTS: Record<string, string> = {
   primary:
-    "bg-primary text-white hover:bg-[var(--primary-hover)] shadow-soft disabled:bg-[#9db3ee]",
-  ghost: "bg-transparent text-[var(--muted)] hover:bg-[#eef2f8] hover:text-ink",
-  outline: "border border-[var(--border-strong)] bg-surface text-ink hover:border-primary hover:text-primary",
+    "bg-primary text-[var(--on-primary)] hover:bg-[var(--primary-hover)] shadow-[0_1px_2px_rgba(2,8,19,0.12)] disabled:opacity-60",
+  ghost: "bg-transparent text-[var(--muted)] hover:bg-[var(--surface-3)] hover:text-ink",
+  outline:
+    "border border-[var(--border-strong)] bg-surface text-ink hover:border-primary hover:text-primary",
   danger: "bg-[var(--danger)] text-white hover:brightness-95",
-  subtle: "bg-[var(--primary-soft)] text-primary hover:bg-[#dbe7ff]",
+  subtle: "bg-[var(--primary-soft)] text-[var(--primary)] hover:brightness-95",
 };
 
 /*
@@ -109,7 +111,7 @@ export function Card({
   return (
     <section
       id={id}
-      className={`rounded-card border border-[var(--border)] bg-surface shadow-soft ${padded ? "p-4" : ""} ${className}`}
+      className={`rounded-card border border-[var(--border)] bg-surface shadow-[0_1px_2px_rgba(2,8,19,0.04),0_6px_18px_-10px_rgba(2,8,19,0.10)] ${padded ? "p-4" : ""} ${className}`}
     >
       {children}
     </section>
@@ -175,7 +177,7 @@ export function Badge({
    * переопределяет те же переменные, поэтому код здесь один.
    */
   const tones: Record<string, string> = {
-    neutral: "bg-[#eef2f8] text-[var(--badge-neutral)]",
+    neutral: "bg-[var(--surface-3)] text-[var(--badge-neutral)]",
     primary: "bg-[var(--primary-soft)] text-[var(--badge-primary)]",
     danger: "bg-[var(--danger-soft)] text-[var(--badge-danger)]",
     success: "bg-[var(--success-soft)] text-[var(--badge-success)]",
@@ -244,7 +246,7 @@ export function TaskRow({
 }) {
   const overdue = isOverdue({ due_date: task.due_date, status: "open" });
   return (
-    <div className="group flex items-start gap-3 rounded-control px-2.5 py-2.5 transition-colors hover:bg-[#f7f9fc]">
+    <div className="group flex items-start gap-3 rounded-control px-2.5 py-2.5 transition-colors hover:bg-[var(--surface-2)]">
       <PriorityDot priority={task.priority} />
       <div className="min-w-0 flex-1">
         <p
@@ -333,8 +335,8 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={`flex flex-col items-center justify-center rounded-card border border-dashed border-[var(--border-strong)] bg-[#fbfcfe] px-6 py-12 text-center ${className}`}>
-      <div className="mb-3 grid h-12 w-12 place-items-center rounded-full bg-[var(--primary-soft)] text-primary">
+    <div className={`flex flex-col items-center justify-center rounded-card border border-dashed border-[var(--border-strong)] bg-[var(--surface-2)] px-6 py-10 text-center ${className}`}>
+      <div className="mb-3 grid h-11 w-11 place-items-center rounded-full bg-[var(--primary-soft)] text-primary">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <path d="M12 5v14M5 12h14" />
         </svg>
@@ -363,7 +365,7 @@ export function ProgressBar({ value, tone = "primary" }: { value: number; tone?:
     danger: "var(--danger)",
   };
   return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eef2f8]">
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-3)]">
       <div
         className="h-full rounded-full transition-all"
         style={{ width: `${Math.min(100, Math.max(0, value))}%`, background: colors[tone] }}
@@ -460,7 +462,7 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="focus-ring grid h-11 w-11 place-items-center rounded-lg text-[var(--muted)] hover:bg-[#f1f4f9] sm:h-8 sm:w-8"
+            className="focus-ring grid h-11 w-11 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-3)] sm:h-8 sm:w-8"
             aria-label="Закрыть"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -486,18 +488,18 @@ export function Field({
 }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-[12px] font-medium text-[var(--muted)]">{label}</span>
+      <span className="mb-1.5 block text-[13px] font-medium text-[var(--muted)]">{label}</span>
       {children}
-      {hint && <span className="mt-1 block text-[11.5px] text-[var(--muted)]">{hint}</span>}
+      {hint && <span className="mt-1 block text-[12px] leading-snug text-[var(--muted)]">{hint}</span>}
     </label>
   );
 }
 
 export const inputClass =
-  "focus-ring block h-11 w-full min-w-0 truncate rounded-control border border-[var(--border-strong)] bg-surface px-3.5 text-[14.5px] leading-normal text-ink placeholder:text-[#6B7280]";
+  "focus-ring block h-11 w-full min-w-0 truncate rounded-control border border-[var(--border-strong)] bg-surface px-3.5 text-[14.5px] leading-normal text-ink transition-colors placeholder:text-[var(--muted)] hover:border-[var(--muted)]";
 
 export const textareaClass =
-  "focus-ring block w-full min-w-0 resize-y rounded-control border border-[var(--border-strong)] bg-surface px-3.5 py-3 text-[14.5px] leading-relaxed text-ink placeholder:text-[#6B7280]";
+  "focus-ring block w-full min-w-0 resize-y rounded-control border border-[var(--border-strong)] bg-surface px-3.5 py-3 text-[14.5px] leading-relaxed text-ink transition-colors placeholder:text-[var(--muted)] hover:border-[var(--muted)]";
 
 /* ==================================================================
    Ниже — примитивы для редизайна по списку DESIGN TASKS v2.1.
@@ -525,7 +527,7 @@ export function Stat({
     danger: "text-[var(--danger)]",
     success: "text-[var(--success)]",
     primary: "text-primary",
-    warning: "text-[#B45309]",
+    warning: "text-[var(--warning)]",
   };
   const body = (
     <>
@@ -593,17 +595,17 @@ export function Tabs<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(item.key)}
-            className={`focus-ring flex h-11 min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13.5px] font-medium transition-colors sm:h-9 sm:min-h-9 ${
+            className={`focus-ring flex h-11 min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-medium transition-colors sm:h-8 sm:min-h-8 ${
               active
-                ? "bg-primary text-white"
-                : "bg-[#f1f4f9] text-[var(--muted)] hover:bg-[#e6ecf6] hover:text-ink"
+                ? "bg-[var(--primary-soft)] text-[var(--primary)] ring-1 ring-inset ring-[var(--primary)]/25"
+                : "text-[var(--muted)] hover:bg-[var(--surface-3)] hover:text-ink"
             }`}
           >
             {item.label}
             {typeof item.count === "number" && item.count > 0 && (
               <span
-                className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${
-                  active ? "bg-white/22 text-white" : "bg-white text-[var(--muted)]"
+                className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular ${
+                  active ? "bg-[var(--primary)] text-[var(--on-primary)]" : "bg-[var(--surface-3)] text-[var(--muted)]"
                 }`}
               >
                 {item.count}
@@ -640,22 +642,22 @@ export function ErrorState({
   onRetry?: () => void;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-card border border-[#f3c7cb] bg-[var(--danger-soft)] px-6 py-10 text-center">
-      <div className="mb-3 grid h-11 w-11 place-items-center rounded-full bg-white text-[var(--danger)]">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    <div className="flex flex-col items-center justify-center rounded-card border border-[var(--danger)] bg-[var(--danger-soft)] px-6 py-10 text-center">
+      <div className="mb-3 grid h-11 w-11 place-items-center rounded-full bg-surface text-[var(--danger)]">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
           <path d="M12 9v4M12 17h.01" />
           <circle cx="12" cy="12" r="9.2" />
         </svg>
       </div>
       <p className="text-[15px] font-semibold text-[var(--danger)]">{title}</p>
       {description && (
-        <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-[#8c3a41]">{description}</p>
+        <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-[var(--danger)]">{description}</p>
       )}
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="focus-ring mt-4 h-10 rounded-control border border-[var(--danger)] bg-white px-4 text-[13.5px] font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger)] hover:text-white"
+          className="focus-ring mt-4 h-10 rounded-control border border-[var(--danger)] bg-surface px-4 text-[13px] font-medium text-[var(--danger)] transition-colors hover:bg-[var(--danger)] hover:text-white"
         >
           Повторить
         </button>
@@ -669,7 +671,7 @@ export function ReviewChip({ reason }: { reason?: string | null }) {
   return (
     <span
       title={reason || "Срок не определён"}
-      className="inline-flex items-center gap-1 rounded-full bg-[var(--warning-soft)] px-2 py-0.5 text-[11.5px] font-medium leading-tight text-[#B45309]"
+      className="inline-flex items-center gap-1 rounded-full bg-[var(--warning-soft)] px-2 py-0.5 text-[12px] font-medium leading-tight text-[var(--warning)]"
     >
       Уточнить срок
     </span>
@@ -689,6 +691,11 @@ export function TaskItem({
   onSelect,
   onComplete,
   onReschedule,
+  onSnooze,
+  onWaitingUntil,
+  waitingBusy = false,
+  actionError,
+  onDismissError,
 }: {
   task: {
     id: string;
@@ -702,104 +709,249 @@ export function TaskItem({
     needs_review: boolean;
     status: string;
     origin: string;
+    event_kind?: string;
+    waiting_until?: string | null;
+    due_precision?: string | null;
+    due_phrase?: string | null;
+    due_period_start?: string | null;
+    due_period_end?: string | null;
+    conditional?: boolean;
   };
   active?: boolean;
   busy?: boolean;
   onSelect?: () => void;
   onComplete?: () => void;
   onReschedule?: () => void;
+  /** Перенести на дату из быстрого меню (YYYY-MM-DD). */
+  onSnooze?: (date: string) => void;
+  /** «Жду до…»: дата, до которой ждём клиента. */
+  onWaitingUntil?: (date: string) => void;
+  waitingBusy?: boolean;
+  /** Ошибка последнего действия по этой задаче — показываем в строке. */
+  actionError?: string | null;
+  onDismissError?: () => void;
 }) {
   const overdue = isOverdue({ due_date: task.due_date, status: task.status });
+  const fuzzy = fuzzyDueLabel(task);
   const time = task.due_at
     ? new Date(task.due_at.endsWith("Z") ? task.due_at : `${task.due_at}Z`).toLocaleTimeString("ru-RU", {
         hour: "2-digit",
         minute: "2-digit",
       })
     : null;
+  const [menu, setMenu] = useState<"none" | "move" | "wait">("none");
+  const [customDate, setCustomDate] = useState(task.due_date ?? "");
+
+  function isoIn(days: number): string {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
 
   return (
     <div
-      className={`group relative flex items-stretch gap-1 rounded-control border transition-colors ${
+      className={`group relative rounded-control border transition-colors ${
         active
           ? "border-primary bg-[var(--primary-soft)]"
-          : "border-transparent hover:border-[var(--border)] hover:bg-[#f8fafd]"
+          : "border-transparent hover:border-[var(--border)] hover:bg-[var(--surface-2)]"
       }`}
     >
-      {/* Просрочка — тонкая полоса слева, а не красная заливка (п.28) */}
-      {overdue && (
-        <span aria-hidden className="my-2 w-[3px] shrink-0 rounded-full bg-[var(--danger)]" />
-      )}
-
-      <button
-        type="button"
-        onClick={onComplete}
-        disabled={busy}
-        title="Выполнить задачу"
-        aria-label={`Выполнить: ${task.title}`}
-        className="focus-ring my-1.5 ml-1 grid h-11 w-11 shrink-0 place-items-center rounded-lg border border-[var(--border-strong)] text-transparent transition-colors hover:border-[var(--success)] hover:bg-[var(--success-soft)] hover:text-[var(--success)] disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {busy ? (
-          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent text-[var(--muted)]" />
-        ) : (
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-            <path d="M20 6L9 17l-5-5" />
-          </svg>
+      {/* Основная строка: задача и объект слева, срок и «Готово» справа. */}
+      <div className="flex items-stretch gap-1">
+        {/* Просрочка — тонкая полоса слева, а не красная заливка (п.28) */}
+        {overdue && (
+          <span aria-hidden className="my-2 w-[3px] shrink-0 rounded-full bg-[var(--danger)]" />
         )}
-      </button>
 
-      <button
-        type="button"
-        onClick={onSelect}
-        className="focus-ring min-w-0 flex-1 rounded-control px-2 py-2 text-left"
-      >
-        <span
-          className={`block truncate text-[14.5px] leading-snug ${
-            overdue ? "font-medium text-ink" : "text-ink"
-          }`}
-        >
-          {task.title}
-        </span>
-        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-[var(--muted)]">
-          {task.client_name && (
-            <span className="max-w-[190px] truncate font-medium text-[#475569]">{task.client_name}</span>
-          )}
-          <span className={overdue ? "font-semibold text-[var(--danger)]" : ""}>
-            {time ? `${time} · ` : ""}
-            {relativeDay(task.due_date)}
-          </span>
-          <span className="hidden sm:inline">· {TASK_TYPE_LABELS[task.type] ?? task.type}</span>
-          {task.needs_review && <ReviewChip />}
-          {task.priority === "critical" && (
-            <span className="rounded-full bg-[var(--danger-soft)] px-2 py-0.5 text-[11.5px] font-semibold text-[var(--danger)]">
-              Критично
-            </span>
-          )}
-          {task.origin === "ai" && (
-            <span className="rounded-full bg-[var(--primary-soft)] px-2 py-0.5 text-[11.5px] font-medium text-primary">
-              AI
-            </span>
-          )}
-        </span>
-      </button>
-
-      {onReschedule && (
         <button
           type="button"
-          onClick={onReschedule}
-          title="Перенести на другую дату"
-          aria-label="Перенести"
-          /*
-            Пункт 12: на телефоне :hover не срабатывает, поэтому кнопка
-            «Перенести» была невидима и недоступна. На узком экране она
-            видна всегда, на десктопе появляется при наведении.
-          */
-          className="focus-ring my-1.5 mr-1 grid h-11 w-11 shrink-0 place-items-center rounded-lg text-[var(--muted)] opacity-100 transition-colors hover:bg-[#eef2f8] hover:text-ink focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+          onClick={onSelect}
+          className="focus-ring min-w-0 flex-1 rounded-control px-2 py-2 text-left"
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-            <rect x="3" y="4.5" width="18" height="16.5" rx="2.5" />
-            <path d="M8 2.5v4M16 2.5v4M3 10.5h18" />
-          </svg>
+          <span
+            className={`block truncate text-[14.5px] leading-snug ${
+              overdue ? "font-medium text-ink" : "text-ink"
+            }`}
+          >
+            {task.title}
+          </span>
+          <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-[var(--muted)]">
+            {task.client_name && (
+              <span className="max-w-[190px] truncate font-medium text-ink/80">{task.client_name}</span>
+            )}
+            <span className="hidden sm:inline">· {TASK_TYPE_LABELS[task.type] ?? task.type}</span>
+            {task.waiting_until && (
+              <span className="rounded-full bg-[var(--warning-soft)] px-2 py-0.5 text-[12px] font-semibold text-[var(--warning)]">
+                жду до {relativeDay(task.waiting_until).toLowerCase()}
+              </span>
+            )}
+            {fuzzy && (
+              <span
+                title={task.due_phrase ? `Из заметки: «${task.due_phrase}»` : undefined}
+                className={`rounded-full px-2 py-0.5 text-[12px] font-medium ${
+                  fuzzy.kind === "open"
+                    ? "bg-[var(--info-soft)] text-[var(--info)]"
+                    : "bg-[var(--warning-soft)] text-[var(--warning)]"
+                }`}
+              >
+                {fuzzy.kind === "open" ? "условие: " : "период: "}
+                {fuzzy.text}
+              </span>
+            )}
+            {task.needs_review && <ReviewChip />}
+            {task.priority === "critical" && (
+              <span className="rounded-full bg-[var(--danger-soft)] px-2 py-0.5 text-[12px] font-semibold text-[var(--danger)]">
+                Критично
+              </span>
+            )}
+            {task.origin === "ai" && (
+              <span className="rounded-full bg-[var(--primary-soft)] px-2 py-0.5 text-[12px] font-medium text-primary">
+                AI
+              </span>
+            )}
+          </span>
         </button>
+
+        <span
+          className={`flex shrink-0 items-center gap-1.5 pr-1.5 text-[12.5px] ${
+            overdue ? "font-semibold text-[var(--danger)]" : "text-[var(--muted)]"
+          }`}
+        >
+          {time ? `${time} · ` : ""}
+          {fuzzy ? "" : relativeDay(task.due_date)}
+        </span>
+
+        <button
+          type="button"
+          onClick={onComplete}
+          disabled={busy}
+          title="Выполнить задачу"
+          aria-label={`Готово: ${task.title}`}
+          className="focus-ring my-1.5 mr-1 grid h-11 shrink-0 place-items-center rounded-lg bg-[var(--success-soft)] px-2.5 text-[12.5px] font-semibold text-[var(--success)] transition-colors hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50 sm:px-3"
+        >
+          {busy ? (
+            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+          ) : (
+            "Готово"
+          )}
+        </button>
+      </div>
+
+      {/* Вторичные действия: всегда видны, не прячем за наведением на телефоне. */}
+      {(onSnooze || onWaitingUntil || onReschedule) && (
+        <div className="flex flex-wrap items-center gap-1.5 px-2 pb-2 pl-3 text-[12px]">
+          {onSnooze && (
+            <button
+              type="button"
+              disabled={busy || waitingBusy}
+              aria-expanded={menu === "move"}
+              onClick={() => setMenu(menu === "move" ? "none" : "move")}
+              className="focus-ring inline-flex h-9 items-center rounded-lg border border-[var(--border-strong)] bg-surface px-2.5 font-medium text-ink transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+            >
+              Перенести
+            </button>
+          )}
+          {onWaitingUntil && (
+            <button
+              type="button"
+              disabled={busy || waitingBusy}
+              aria-expanded={menu === "wait"}
+              onClick={() => setMenu(menu === "wait" ? "none" : "wait")}
+              className="focus-ring inline-flex h-9 items-center rounded-lg border border-[var(--border-strong)] bg-surface px-2.5 font-medium text-ink transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+            >
+              Жду до…
+            </button>
+          )}
+          {onReschedule && (
+            <button
+              type="button"
+              onClick={onReschedule}
+              className="focus-ring inline-flex h-9 items-center rounded-lg px-2 font-medium text-primary hover:bg-[var(--primary-soft)]"
+            >
+              Подробнее
+            </button>
+          )}
+
+          {menu === "move" && onSnooze && (
+            <div className="flex w-full flex-wrap items-center gap-1.5 pt-1">
+              {[
+                { days: 1, label: "Завтра" },
+                { days: 7, label: "Через неделю" },
+              ].map((shift) => (
+                <button
+                  key={shift.days}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setMenu("none");
+                    onSnooze(isoIn(shift.days));
+                  }}
+                  className="focus-ring inline-flex h-9 items-center rounded-lg bg-[var(--surface-3)] px-2.5 font-medium text-ink hover:bg-[var(--surface-3)] disabled:opacity-50"
+                >
+                  {shift.label}
+                </button>
+              ))}
+              <input
+                type="date"
+                aria-label="Перенести на дату"
+                value={customDate}
+                onChange={(event) => setCustomDate(event.target.value)}
+                className="focus-ring h-9 rounded-lg border border-[var(--border-strong)] bg-surface px-2 text-[12px] text-ink"
+              />
+              <button
+                type="button"
+                disabled={busy || !customDate}
+                onClick={() => {
+                  if (!customDate) return;
+                  setMenu("none");
+                  onSnooze(customDate);
+                }}
+                className="focus-ring inline-flex h-9 items-center rounded-lg bg-primary px-2.5 font-medium text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50"
+              >
+                Перенести на дату
+              </button>
+            </div>
+          )}
+
+          {menu === "wait" && onWaitingUntil && (
+            <div className="flex w-full flex-wrap items-center gap-1.5 pt-1">
+              <input
+                type="date"
+                aria-label="Жду до даты"
+                value={customDate}
+                onChange={(event) => setCustomDate(event.target.value)}
+                className="focus-ring h-9 rounded-lg border border-[var(--border-strong)] bg-surface px-2 text-[12px] text-ink"
+              />
+              <button
+                type="button"
+                disabled={waitingBusy || !customDate}
+                onClick={() => {
+                  if (!customDate) return;
+                  setMenu("none");
+                  onWaitingUntil(customDate);
+                }}
+                className="focus-ring inline-flex h-9 items-center rounded-lg bg-primary px-2.5 font-medium text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50"
+              >
+                Жду до {customDate ? relativeDay(customDate) : "…"}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {actionError && (
+        <div className="mx-2 mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--danger-soft)] px-2.5 py-1.5 text-[12px] text-[var(--danger)]">
+          <span className="min-w-0 flex-1">{actionError}</span>
+          {onDismissError && (
+            <button
+              type="button"
+              onClick={onDismissError}
+              className="focus-ring rounded px-1.5 py-0.5 font-medium underline decoration-dotted"
+            >
+              Скрыть
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -823,7 +975,7 @@ export function DoneTaskRow({
         .toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
     : null;
   return (
-    <div className="flex items-center gap-2 rounded-control px-2 py-1.5 hover:bg-[#f8fafd]">
+    <div className="flex items-center gap-2 rounded-control px-2 py-1.5 hover:bg-[var(--surface-2)]">
       <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--success-soft)] text-[var(--success)]">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2">
           <path d="M20 6L9 17l-5-5" />

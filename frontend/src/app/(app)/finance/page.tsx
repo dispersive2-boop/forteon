@@ -197,7 +197,7 @@ export default function FinancePage() {
       <InvoiceBreakdown data={data} />
 
       {error && data && (
-        <div className="flex flex-wrap items-center gap-3 rounded-control border border-[#f3c7cb] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
+        <div className="flex flex-wrap items-center gap-3 rounded-control border border-[var(--danger)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
           <span className="min-w-0 flex-1">{error}</span>
           <Button variant="outline" size="sm" onClick={() => void load()}>
             Повторить
@@ -270,7 +270,7 @@ export default function FinancePage() {
                 </thead>
                 <tbody>
                   {filteredRows.map((row) => (
-                    <tr key={row.id} className="border-b border-[var(--border)] last:border-0 hover:bg-[#f8fafd]">
+                    <tr key={row.id} className="border-b border-[var(--border)] last:border-0 hover:bg-[var(--surface-2)]">
                       <td className="max-w-[240px] px-4 py-2.5">
                         <Link
                           href={`/clients/${row.client_id}?tab=finance`}
@@ -340,7 +340,7 @@ export default function FinancePage() {
               </thead>
               <tbody>
                 {filteredPayments.map((p) => (
-                  <tr key={p.id} className="border-b border-[var(--border)] last:border-0 hover:bg-[#f8fafd]">
+                  <tr key={p.id} className="border-b border-[var(--border)] last:border-0 hover:bg-[var(--surface-2)]">
                     <td className="max-w-[260px] px-4 py-2.5">
                       <Link
                         href={`/clients/${p.client_id}?tab=finance`}
@@ -371,19 +371,19 @@ export default function FinancePage() {
           subtitle="Чтобы не путать разные величины"
         />
         <dl className="grid gap-2 text-[13px] sm:grid-cols-2">
-          <div className="rounded-control bg-[#f8fafd] px-3 py-2">
+          <div className="rounded-control bg-[var(--surface-2)] px-3 py-2">
             <dt className="font-medium text-ink">Выставлено</dt>
             <dd className="text-[var(--muted)]">Сумма всех действующих счетов, кроме отменённых.</dd>
           </div>
-          <div className="rounded-control bg-[#f8fafd] px-3 py-2">
+          <div className="rounded-control bg-[var(--surface-2)] px-3 py-2">
             <dt className="font-medium text-ink">Оплачено</dt>
             <dd className="text-[var(--muted)]">Сумма поступивших платежей.</dd>
           </div>
-          <div className="rounded-control bg-[#f8fafd] px-3 py-2">
+          <div className="rounded-control bg-[var(--surface-2)] px-3 py-2">
             <dt className="font-medium text-ink">Долг</dt>
             <dd className="text-[var(--muted)]">Выставлено минус распределённые по счетам оплаты.</dd>
           </div>
-          <div className="rounded-control bg-[#f8fafd] px-3 py-2">
+          <div className="rounded-control bg-[var(--surface-2)] px-3 py-2">
             <dt className="font-medium text-ink">Плановая выручка проекта</dt>
             <dd className="text-[var(--muted)]">Это не прибыль и не оплата — отдельная величина.</dd>
           </div>

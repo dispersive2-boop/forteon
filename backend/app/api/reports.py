@@ -200,30 +200,15 @@ def _apply_operation(db: Session, user: User, operation: SyncOperationIn) -> Syn
 
     appli: SyncPushResult
     if operation.entity == "task" and operation.action == "create":
-        payload = operation.payload
-        client_id = payload.get("client_id")
-        client = db.get(Client, client_id) if client_id else None
-        if client is None or (user.role != "admin" and client.owner_id != user.id):
-            return SyncPushResult(
-                operation_id=operation.operation_id, status="rejected", conflict=True,
-                message="Клиент недоступен",
-            )
-        task = Task(
-            client_id=client.id,
-            assignee_id=user.id,
-            title=str(payload.get("title") or "Задача")[:480],
-            type=str(payload.get("type") or "other"),
-            priority=str(payload.get("priority") or "normal"),
-            status="open",
-            due_date=date.fromisoformat(payload["due_date"]) if payload.get("due_date") else None,
-            origin="manual",
-            timezone=user.timezone,
-            dedupe_key=make_dedupe_key(client.id, str(payload.get("title") or ""), None),
+        # Решение владельца от 17.12.2026: задачи формируются ИСКЛЮЧИТЕЛЬНО из
+        # заметок (AI-конвейер extraction). Синхронизация не должна быть
+        # обходным путём для ручного создания задачи.
+        return SyncPushResult(
+            operation_id=operation.operation_id,
+            status="rejected",
+            conflict=True,
+            message="tasks_only_from_notes: задачи формируются только из заметок",
         )
-        db.add(task)
-        db.flush()
-        appli = SyncPushResult(operation_id=operation.operation_id, status="applied", entity_id=task.id)
-        entity_id = task.id
     elif operation.entity == "note" and operation.action == "create":
         from ..models import Note
 

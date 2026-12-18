@@ -219,6 +219,19 @@ class Note(Base, TimestampMixin):
     ai_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
     note_timezone: Mapped[str] = mapped_column(String(64), default="Asia/Yekaterinburg", nullable=False)
+    # Дата, к которой относится заметка (решение владельца от 17.12.2026).
+    # Нужна для старых заметок: по ней разбираются относительные сроки
+    # («завтра», «в пятницу») и её можно задать вручную в интерфейсе.
+    note_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # «Актуальна» — ручная отметка менеджера (решение владельца от 17.12.2026).
+    # Снятие убирает заметку из актуальной ленты, но не удаляет её из истории
+    # и не зависит от ИИ и статусов задач.
+    # По умолчанию FALSE: «Актуальные» — ручной список, новые заметки и старые
+    # без явной отметки туда не попадают (приёмка 18.12.2026).
+    is_actual: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Когда менеджер явно менял отметку. Нужен, чтобы отличать ручную отметку
+    # от значения по умолчанию (для безопасной миграции старых БД).
+    actual_marked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     client: Mapped[Client] = relationship(back_populates="notes")
     tasks: Mapped[list["Task"]] = relationship(back_populates="source_note")
@@ -271,6 +284,18 @@ class Task(Base, TimestampMixin):
     # Кто действует: us (мы) или client (ждём от клиента).
     # Нужно, чтобы отделять обязательства клиента от наших задач (п.8).
     actor: Mapped[str] = mapped_column(String(16), default="us", nullable=False)
+    # «Жду до…»: дата, до которой ждём ответа/действия клиента (решение
+    # владельца от 17.12.2026). Отдельно от due_date: срок — это когда
+    # действовать нам, waiting_until — когда напомнить, если клиент молчит.
+    waiting_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Размытые сроки (решение владельца от 17.12.2026):
+    # precision — exact | approx | open; phrase — исходная фраза из заметки
+    # («в начале января», «после Нового года»); period_start/period_end —
+    # границы примерного периода (due_date при этом не выдумывается).
+    due_precision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    due_phrase: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    due_period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    due_period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     result_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     dedupe_key: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)

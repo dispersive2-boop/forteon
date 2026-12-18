@@ -371,6 +371,8 @@ export type ProjectProvenance = {
   entries: ProvenanceEntry[];
 };
 
+export type DuePrecision = "exact" | "approx" | "open";
+
 export type Task = {
   id: string;
   client_id: string;
@@ -398,6 +400,17 @@ export type Task = {
    * review_question: конкретный вопрос менеджеру, если тип неясен.
    */
   event_kind?: "done" | "todo" | "waiting" | "unclear";
+  /** «Жду до…»: дата, до которой ждём ответа клиента (решение 17.12.2026). */
+  waiting_until?: string | null;
+  /**
+   * Размытые сроки: exact — точная дата, approx — примерный период
+   * (due_period_start..due_period_end), open — открытое ограничение
+   * («после Нового года»). Исходная фраза — due_phrase.
+   */
+  due_precision?: DuePrecision | null;
+  due_phrase?: string | null;
+  due_period_start?: string | null;
+  due_period_end?: string | null;
   actor?: "us" | "client";
   review_question?: string | null;
   assignee_id?: string;
@@ -493,6 +506,19 @@ export type Note = {
   ai_error: string | null;
   created_at: string;
   version: number;
+  /**
+   * Дата, к которой относится заметка (YYYY-MM-DD). Если null — берётся
+   * момент создания. Нужна для старых заметок: менеджер задаёт дату вручную,
+   * и относительные сроки («завтра», «в пятницу») считаются от неё.
+   */
+  note_date?: string | null;
+  /**
+   * Ручная отметка «Актуальна»: true только после явного действия
+   * менеджера. Новые заметки по умолчанию в «Актуальные» не попадают;
+   * снятие убирает заметку из списка, но не удаляет её из истории.
+   */
+  is_actual?: boolean;
+  actual_marked_at?: string | null;
   /** Приходит из GET /clients/{id}/notes — во что превратилась заметка */
   client_name?: string | null;
   task_count?: number;

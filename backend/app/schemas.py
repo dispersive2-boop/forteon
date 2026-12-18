@@ -340,11 +340,21 @@ class NoteCreate(BaseModel):
     idempotency_key: str | None = None
     timezone: str | None = None
     run_ai: bool = True
+    # Дата, к которой относится заметка. Не задана — берётся момент создания.
+    note_date: date | None = None
+    # «Актуальные» — ручной список: новая заметка по умолчанию не в нём.
+    is_actual: bool = False
 
 
 class NoteUpdate(BaseModel):
     body: str | None = None
     version: int | None = None
+    # Дата заметки: по ней считаются относительные сроки («завтра», «в пятницу»).
+    # None в теле запроса — сбросить дату и вернуться к дате создания.
+    note_date: date | None = None
+    # Ручная отметка «Актуальна»: false — снять отметку (заметка остаётся
+    # в истории, но не показывается в списке «Актуальные»).
+    is_actual: bool | None = None
 
 
 class NoteOut(ORMModel):
@@ -358,6 +368,9 @@ class NoteOut(ORMModel):
     ai_error: str | None
     created_at: datetime
     version: int
+    note_date: date | None = None
+    is_actual: bool = False
+    actual_marked_at: datetime | None = None
 
 
 class ExtractionSummaryOut(BaseModel):
@@ -466,6 +479,15 @@ class TaskReschedule(BaseModel):
     reason: str | None = None
 
 
+class TaskWaiting(BaseModel):
+    """«Жду до…»: до какой даты ждём клиента.
+
+    Дата — обязательное поле для ожидания; null снимает ожидание.
+    """
+
+    waiting_until: date | None = None
+
+
 class TaskBulkAction(BaseModel):
     """Массовое действие над задачами (v1.2).
 
@@ -520,6 +542,13 @@ class TaskOut(ORMModel):
     event_kind: str = "todo"
     actor: str = "us"
     review_question: str | None = None
+    # «Жду до…»: дата, до которой ждём ответа клиента (решение 17.12.2026).
+    waiting_until: date | None = None
+    # Размытые сроки: exact | approx | open, исходная фраза и границы периода.
+    due_precision: str | None = None
+    due_phrase: str | None = None
+    due_period_start: date | None = None
+    due_period_end: date | None = None
     completed_at: datetime | None
     result_note: str | None
     version: int

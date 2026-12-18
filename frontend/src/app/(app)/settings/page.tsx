@@ -319,7 +319,7 @@ export default function SettingsPage() {
                     aria-pressed={theme === item.key}
                     className={`focus-ring h-11 min-h-[44px] rounded-lg px-3.5 text-[13.5px] font-medium transition-colors sm:h-9 sm:min-h-9 ${
                       theme === item.key
-                        ? "bg-primary text-white"
+                        ? "bg-primary text-[var(--on-primary)]"
                         : "border border-[var(--border-strong)] text-ink hover:border-primary hover:text-primary"
                     }`}
                   >
@@ -352,7 +352,7 @@ export default function SettingsPage() {
                     aria-pressed={density === item.key}
                     className={`focus-ring h-11 min-h-[44px] rounded-lg px-3.5 text-[13.5px] font-medium transition-colors sm:h-9 sm:min-h-9 ${
                       density === item.key
-                        ? "bg-primary text-white"
+                        ? "bg-primary text-[var(--on-primary)]"
                         : "border border-[var(--border-strong)] text-ink hover:border-primary hover:text-primary"
                     }`}
                   >
@@ -430,7 +430,7 @@ export default function SettingsPage() {
           <div className="divide-y divide-[var(--border)]">
             {sessions.map((session) => (
               <div key={session.id} className="flex flex-wrap items-center gap-2.5 py-2.5">
-                <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#f1f4f9] text-[var(--muted)]">
+                <span className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--surface-3)] text-[var(--muted)]">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
                     <rect x="3" y="4" width="18" height="13" rx="2" />
                     <path d="M8 21h8M12 17v4" />

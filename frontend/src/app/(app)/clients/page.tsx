@@ -29,6 +29,27 @@ const PAGE_SIZE = 100;
 const SCROLL_KEY = "forteon.clients.scroll";
 
 /*
+ * Запрос и фильтр списка переживают переход в карточку клиента и возврат:
+ * менеджер видит тот же запрос, те же фильтры и ту же позицию прокрутки
+ * (требование этапа 3). Храним в sessionStorage, как и прокрутку.
+ */
+const FILTER_KEY = "forteon.clients.filters";
+
+type SavedFilters = { query: string; status: string };
+
+function readSavedFilters(): SavedFilters {
+  try {
+    const raw = JSON.parse(window.sessionStorage.getItem(FILTER_KEY) ?? "null");
+    if (raw && typeof raw.query === "string" && typeof raw.status === "string") {
+      return { query: raw.query, status: raw.status };
+    }
+  } catch {
+    /* приватный режим или старый формат — начинаем с чистого списка */
+  }
+  return { query: "", status: "" };
+}
+
+/*
  * п.26 «30 идей»: своя схема списка — фильтры **и** набор колонок.
  *
  * Почему не просто «сохранить поиск»: менеджеры смотрят на список по-разному.
@@ -87,6 +108,35 @@ export default function ClientsPage() {
   const [total, setTotal] = useState(0);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
+  // Восстанавливаем запрос и фильтр один раз при монтировании (после
+  // возврата из карточки клиента). На сервере sessionStorage недоступен —
+  // поэтому только в эффекте, а не в начальном значении useState.
+  // Пока фильтры не восстановлены, список не запрашиваем: иначе сначала
+  // мелькнёт полный список без фильтра, а потом он перестроится.
+  const [filtersReady, setFiltersReady] = useState(false);
+  const filtersRestored = useRef(false);
+  useEffect(() => {
+    if (filtersRestored.current) return;
+    filtersRestored.current = true;
+    const saved = readSavedFilters();
+    if (saved.query) setQuery(saved.query);
+    if (saved.status) setStatus(saved.status);
+    setFiltersReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!filtersReady) return;
+    try {
+      const next: SavedFilters = { query, status };
+      if (next.query || next.status) {
+        window.sessionStorage.setItem(FILTER_KEY, JSON.stringify(next));
+      } else {
+        window.sessionStorage.removeItem(FILTER_KEY);
+      }
+    } catch {
+      /* приватный режим — просто не запоминаем */
+    }
+  }, [filtersReady, query, status]);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -97,6 +147,7 @@ export default function ClientsPage() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (!filtersReady) return;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
@@ -126,7 +177,7 @@ export default function ClientsPage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, status, offset, revision]);
+  }, [filtersReady, query, status, offset, revision]);
 
   useEffect(() => {
     setViews([]);
@@ -389,7 +440,7 @@ export default function ClientsPage() {
         )}
 
         {error && (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f3c7cb] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--danger)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
             <span>{error}</span>
             <Button type="button" size="sm" variant="outline" onClick={() => setRevision((value) => value + 1)}>Повторить загрузку</Button>
           </div>

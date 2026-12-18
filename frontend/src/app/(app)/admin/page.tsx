@@ -241,7 +241,7 @@ export default function AdminPage() {
       </header>
 
       {error && (
-        <div className="rounded-card border border-[#f3c7cb] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
+        <div className="rounded-card border border-[var(--danger)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
           {error}
         </div>
       )}

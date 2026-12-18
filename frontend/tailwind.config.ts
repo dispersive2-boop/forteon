@@ -34,6 +34,8 @@ const config: Config = {
         primary: "var(--primary)",
         canvas: "var(--canvas)",
         surface: "var(--surface)",
+        "surface-2": "var(--surface-2)",
+        "surface-3": "var(--surface-3)",
         ink: "var(--ink)",
         muted: "var(--muted)",
         danger: "var(--danger)",
@@ -42,11 +44,11 @@ const config: Config = {
       },
       borderRadius: {
         card: "14px",
-        control: "10px",
+        control: "9px",
       },
       boxShadow: {
-        soft: "0 1px 2px rgba(23,32,51,0.06), 0 8px 24px -12px rgba(23,32,51,0.18)",
-        lift: "0 12px 32px -16px rgba(23,32,51,0.32)",
+        soft: "0 1px 2px rgba(2,8,19,0.05), 0 12px 30px rgba(2,8,19,0.07)",
+        lift: "0 14px 36px rgba(2,8,19,0.16)",
       },
       fontFamily: {
         sans: ["var(--font-ui)"],

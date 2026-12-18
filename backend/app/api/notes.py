@@ -31,6 +31,23 @@ from ..services.summary import build_summary
 router = APIRouter(tags=["notes"])
 
 
+def _effective_actual(note: Note) -> bool:
+    """Ручная отметка «Актуальна» подтверждена явным действием менеджера.
+
+    В старых БД колонка is_actual могла быть добавлена с DEFAULT 1: тогда
+    «true по умолчанию» невозможно отличить от явной отметки. Поэтому
+    актуальной считаем только запись, у которой есть actual_marked_at.
+    Значения в БД при этом не переписываются массово.
+    """
+    return bool(note.is_actual and note.actual_marked_at is not None)
+
+
+def _note_out(note: Note) -> NoteOut:
+    out = NoteOut.model_validate(note)
+    out.is_actual = _effective_actual(note)
+    return out
+
+
 def _describe_run(model: str | None, error: str | None) -> str:
     if model == "local-rules":
         return "Заметку обработали по локальным правилам."
@@ -78,6 +95,7 @@ def notes_feed(
     client_id: str | None = None,
     free: bool = False,
     q: str | None = Query(default=None, description="Поиск по тексту заметки"),
+    actual: bool | None = Query(default=None, description="Только актуальные заметки"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -109,6 +127,12 @@ def notes_feed(
     if q and q.strip():
         # SQLAlchemy параметризует значение — инъекция через q невозможна.
         query = query.where(Note.body.ilike(f"%{q.strip()}%"))
+    # «Актуальные» — ручная отметка менеджера. Снятая заметка остаётся
+    # в истории (без фильтра она видна), но в актуальном списке её нет.
+    # Учитываем только подтверждённые вручную отметки: старые строки с
+    # is_actual=1 по умолчанию (actual_marked_at IS NULL) сюда не попадают.
+    if actual is True:
+        query = query.where(Note.is_actual.is_(True), Note.actual_marked_at.is_not(None))
     # Курсор пагинации: «покажи то, что старше последней загруженной заметки»
     if before:
         query = query.where(Note.created_at < before)
@@ -136,6 +160,11 @@ def notes_feed(
             Task.event_kind,
             Task.actor,
             Task.review_question,
+            # Размытые сроки: период/условие и исходная фраза.
+            Task.due_precision,
+            Task.due_phrase,
+            Task.due_period_start,
+            Task.due_period_end,
             Project.name,
             Client.name,
         )
@@ -160,6 +189,10 @@ def notes_feed(
         event_kind,
         actor,
         review_question,
+        due_precision,
+        due_phrase,
+        due_period_start,
+        due_period_end,
         project_name,
         client_name,
     ) in task_rows:
@@ -177,6 +210,10 @@ def notes_feed(
                 "event_kind": event_kind,
                 "actor": actor,
                 "review_question": review_question,
+                "due_precision": due_precision,
+                "due_phrase": due_phrase,
+                "due_period_start": due_period_start.isoformat() if due_period_start else None,
+                "due_period_end": due_period_end.isoformat() if due_period_end else None,
                 "project_name": project_name,
                 "client_name": client_name,
             }
@@ -231,7 +268,7 @@ def notes_feed(
 
     items = []
     for note, client_name, author_name in rows:
-        payload = NoteOut.model_validate(note).model_dump()
+        payload = _note_out(note).model_dump()
         payload["client_name"] = client_name
         payload["author_name"] = author_name
         linked = tasks_by_note.get(note.id, [])
@@ -310,7 +347,7 @@ def list_notes(
 
     items = []
     for note, author_name in rows:
-        payload = NoteOut.model_validate(note).model_dump()
+        payload = _note_out(note).model_dump()
         payload["author_name"] = author_name
         linked = by_note.get(note.id, [])
         payload["task_count"] = len(linked)
@@ -340,7 +377,7 @@ def create_note(
             )
         )
         if existing:
-            return NoteOut.model_validate(existing)
+            return _note_out(existing)
 
     note = Note(
         client_id=client.id,
@@ -351,6 +388,10 @@ def create_note(
         ai_status="pending" if payload.run_ai else "skipped",
         idempotency_key=payload.idempotency_key,
         note_timezone=payload.timezone or user.timezone,
+        note_date=payload.note_date,
+        # «Актуальные» — ручной список: по умолчанию заметка в него не входит.
+        is_actual=bool(payload.is_actual),
+        actual_marked_at=utcnow() if payload.is_actual else None,
     )
     db.add(note)
     db.flush()
@@ -361,7 +402,7 @@ def create_note(
     if payload.run_ai:
         background.add_task(_process_note_background, note.id, user.id)
 
-    return NoteOut.model_validate(note)
+    return _note_out(note)
 
 
 @router.post("/notes/free", response_model=NoteOut, status_code=status.HTTP_201_CREATED)
@@ -392,12 +433,21 @@ def update_note(note_id: str, payload: NoteUpdate, db: Session = Depends(get_db)
         raise HTTPException(status_code=409, detail={"code": "version_conflict", "message": "Заметка изменена"})
     if payload.body is not None:
         note.body = payload.body.strip()
+    # Дата заметки: отличаем «поле не передали» от «передали null» (сброс).
+    # Без этого нельзя было бы вернуть заметке дату создания.
+    if "note_date" in payload.model_fields_set:
+        note.note_date = payload.note_date
+    # Ручная отметка «Актуальна» не зависит от ИИ и статусов задач.
+    # actual_marked_at фиксирует именно явное действие менеджера.
+    if "is_actual" in payload.model_fields_set and payload.is_actual is not None:
+        note.is_actual = bool(payload.is_actual)
+        note.actual_marked_at = utcnow()
     note.version = (note.version or 1) + 1
     # Ранее выполненные задачи не удаляются автоматически (раздел 07)
     audit(db, user, "note", note.id, "updated")
     db.commit()
     db.refresh(note)
-    return NoteOut.model_validate(note)
+    return _note_out(note)
 
 
 @router.delete("/notes/{note_id}")

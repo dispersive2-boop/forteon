@@ -59,6 +59,34 @@ export function isOverdue(task: { due_date: string | null; status: string }): bo
   return due.getTime() < Date.now();
 }
 
+export type FuzzyDue = {
+  due_date?: string | null;
+  due_precision?: string | null;
+  due_phrase?: string | null;
+  due_period_start?: string | null;
+  due_period_end?: string | null;
+  conditional?: boolean;
+};
+
+/**
+ * Размытый срок одной строкой: «в начале января» (период) или
+ * «после Нового года» (условие). Точную дату здесь НЕ выдумываем:
+ * если срок точный — возвращаем null, и интерфейс показывает дату как раньше.
+ */
+export function fuzzyDueLabel(task: FuzzyDue): { kind: "approx" | "open"; text: string } | null {
+  const precision = task.due_precision;
+  if (precision !== "approx" && precision !== "open") return null;
+  const phrase = (task.due_phrase || "").trim();
+  if (precision === "open") {
+    return { kind: "open", text: phrase || "условие" };
+  }
+  if (phrase) return { kind: "approx", text: phrase };
+  if (task.due_period_start && task.due_period_end) {
+    return { kind: "approx", text: `${dateRu(task.due_period_start)} — ${dateRu(task.due_period_end)}` };
+  }
+  return { kind: "approx", text: "примерный период" };
+}
+
 /** Размер файла по-человечески: 1536 → «1,5 КБ». */
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || Number.isNaN(bytes)) return "—";

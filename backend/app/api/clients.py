@@ -7,7 +7,7 @@ import mimetypes
 import re
 import shutil
 import uuid
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
@@ -69,55 +69,252 @@ def fold(value: str | None) -> str:
     return (value or "").casefold().replace("ё", "е")
 
 
-@router.get("/workspace-search")
-def search_workspace(
-    q: str = Query(min_length=2, max_length=100),
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    needle = fold(q.strip())
-    if len(needle) < 2:
-        return {"items": []}
-    phone_needle = re.sub(r"\D", "", needle) if re.fullmatch(r"[+()0-9. -]+", needle) else ""
-    owned = [Client.deleted_at.is_(None), Client.type != PERSONAL_PLAN_TYPE]
-    if user.role != "admin":
-        owned.append(Client.owner_id == user.id)
-    sources = (
-        ("client", Client, Client.name, "", (("Название", Client.name), ("Юрлицо", Client.legal_name), ("ИНН", Client.tax_id))),
-        ("contact", ClientContact, ClientContact.name, "overview", (("Контакт", ClientContact.name), ("Телефон", ClientContact.phone), ("Почта", ClientContact.email))),
-        ("project", Project, Project.name, "projects", (("Проект", Project.name), ("Адрес", Project.location))),
-        ("contract", Contract, Contract.number, "projects", (("Номер договора", Contract.number),)),
-        ("document", Document, Document.filename, "documents", (("Файл", Document.filename), ("ID документа", Document.id))),
-        ("task", Task, Task.title, "tasks", (("Задача", Task.title),)),
-    )
-    results = []
-    for kind, model, title, tab, fields in sources:
+_KIND_LABELS = {
+    "client": "Клиент",
+    "contact": "Контакт",
+    "project": "Проект",
+    "contract": "Договор",
+    "document": "Документ",
+    "task": "Задача",
+}
+
+# При равной точности совпадения первыми идут договоры: их номер уникален,
+# а имена клиентов и контактов часто совпадают по общему слову.
+_KIND_ORDER = {
+    "contract": 0,
+    "client": 1,
+    "contact": 2,
+    "project": 3,
+    "task": 4,
+    "document": 5,
+}
+
+_WORKSPACE_SOURCES = (
+    ("client", Client, Client.name, "", (
+        ("Название", Client.name), ("Юрлицо", Client.legal_name), ("ИНН", Client.tax_id),
+    )),
+    ("contact", ClientContact, ClientContact.name, "overview", (
+        ("Контакт", ClientContact.name), ("Телефон", ClientContact.phone), ("Почта", ClientContact.email),
+    )),
+    ("project", Project, Project.name, "projects", (
+        ("Проект", Project.name), ("Адрес", Project.location),
+    )),
+    ("contract", Contract, Contract.number, "projects", (
+        ("Номер договора", Contract.number),
+    )),
+    ("document", Document, Document.filename, "documents", (
+        ("Файл", Document.filename), ("ID документа", Document.id),
+    )),
+    ("task", Task, Task.title, "tasks", (
+        ("Задача", Task.title),
+    )),
+)
+
+
+def _compact(value: str | None) -> str:
+    """Только буквы и цифры: «123/2026» и «123 2026» — один номер."""
+    return re.sub(r"[^0-9a-zа-я]", "", fold(value))
+
+
+def _phone_digits(value: str | None) -> str:
+    return re.sub(r"\D", "", value or "")
+
+
+def _needle_variants(needle: str) -> list[str]:
+    """Запрос и он же без «договор»/«№»: «договор № 123» ищет номер 123."""
+    variants = [needle]
+    stripped = re.sub(r"^(договор|дог\.?|контракт)\s*", "", needle).strip()
+    stripped = re.sub(r"^№\s*", "", stripped).strip()
+    if stripped and stripped != needle and len(stripped) >= 2:
+        variants.append(stripped)
+    return variants
+
+
+def _phone_matches(digits: str, phone_needle: str) -> int | None:
+    """Сравнение телефонов по цифрам, независимо от формата записи.
+
+    Российский номер можно набрать «+7 (912) 345-67-89», «89123456789»
+    или «8 912 345 67 89» — это один и тот же номер. Для длинных
+    запросов сравниваем последние 10 цифр (без кода страны/восьмёрки).
+    """
+    if not digits or not phone_needle:
+        return None
+    if digits == phone_needle:
+        return 0
+    if len(phone_needle) >= 10 and len(digits) >= 10 and digits[-10:] == phone_needle[-10:]:
+        return 0
+    if phone_needle in digits:
+        return 2
+    return None
+
+
+def _match_score(
+    value: str | None,
+    variants: list[str],
+    phone_needle: str = "",
+    is_phone_field: bool = False,
+) -> int | None:
+    """Оценка совпадения: 0 — точное, 1 — начало, 2 — начало слова, 3 — внутри."""
+    text = fold(value)
+    if not text:
+        return None
+    best: int | None = None
+    compact_value = _compact(value)
+    for needle in variants:
+        compact_needle = _compact(needle)
+        if text == needle or (compact_needle and compact_value == compact_needle):
+            score = 0
+        elif text.startswith(needle):
+            score = 1
+        elif any(part.startswith(needle) for part in re.split(r"[\s,.;:()/\\+-]+", text) if part):
+            score = 2
+        elif needle in text:
+            score = 3
+        else:
+            score = None
+        if score is not None and (best is None or score < best):
+            best = score
+    if best == 0:
+        return 0
+    if is_phone_field:
+        phone_score = _phone_matches(_phone_digits(value), phone_needle)
+        if phone_score is not None and (best is None or phone_score < best):
+            best = phone_score
+    return best
+
+
+def _workspace_label(kind: str, value: str | None, fallback: str | None) -> str:
+    if kind == "contract":
+        return f"Договор № {value}" if value else "Договор без номера"
+    return value or fallback or ""
+
+
+def _recent_workspace_items(db: Session, owned: list, limit: int = 5) -> list[dict]:
+    """Недавние доступные объекты для пустого поля поиска.
+
+    Это те же записи, что видны пользователю в разделах: условия по
+    владельцу клиента не меняются. Порядок — по времени изменения.
+    """
+    collected: list[tuple] = []
+    for kind, model, title_col, tab, _fields in _WORKSPACE_SOURCES:
         query = select(
-            model.id, Client.id, Client.name, title, *(column for _, column in fields),
+            model.id, Client.id, Client.name, title_col, model.updated_at,
         ).select_from(model).where(*owned)
         if model is not Client:
             query = query.join(Client, Client.id == model.client_id)
-        if model in (Project, Task):
             query = query.where(model.deleted_at.is_(None))
-        found = 0
-        for entity_id, client_id, client_name, label, *values in db.execute(query.order_by(title, model.id)):
+        for entity_id, client_id, client_name, title_value, updated_at in db.execute(
+            query.order_by(model.updated_at.desc()).limit(limit)
+        ):
+            collected.append((updated_at, kind, entity_id, client_id, client_name, title_value, tab))
+    collected.sort(key=lambda row: row[0] or datetime.min, reverse=True)
+
+    items = []
+    for _, kind, entity_id, client_id, client_name, title_value, tab in collected[:limit]:
+        items.append({
+            "id": f"{kind}:{entity_id}",
+            "kind": kind,
+            "label": _workspace_label(kind, title_value, client_name),
+            "type_label": _KIND_LABELS[kind],
+            "object_name": client_name,
+            "client_name": client_name,
+            "matched_field": "Недавнее",
+            "matched_value": "",
+            "href": f"/clients/{client_id}?tab={tab}#{kind}-{entity_id}" if tab else f"/clients/{client_id}",
+            "score": 0,
+            "recent": True,
+        })
+    return items
+
+
+@router.get("/workspace-search")
+def search_workspace(
+    q: str = Query(default="", max_length=100),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Единый поиск по CRM одним полем: имя, договор, телефон и т.п.
+
+    * пустой запрос — 3–5 недавних доступных объектов;
+    * точные совпадения первыми, затем начало, начало слова, вхождение;
+    * телефон сравнивается по цифрам, поэтому «+7 (912) 345-67-89»
+      и «89123456789» находят один контакт;
+    * права не расширяются: фильтр по владельцу клиента тот же, что у
+      списка клиентов, удалённые записи не показываются.
+    """
+    needle = fold(q.strip())
+
+    owned = [Client.deleted_at.is_(None), Client.type != PERSONAL_PLAN_TYPE]
+    if user.role != "admin":
+        owned.append(Client.owner_id == user.id)
+
+    if len(needle) < 2:
+        return {"items": _recent_workspace_items(db, owned, limit=5)}
+
+    variants = _needle_variants(needle)
+    phone_needle = (
+        _phone_digits(needle)
+        if re.fullmatch(r"[+()0-9.\-\s]+", needle)
+        else ""
+    )
+
+    candidates: list[dict] = []
+    for kind, model, _title_col, tab, fields in _WORKSPACE_SOURCES:
+        query = select(
+            model.id, Client.id, Client.name, _title_col, *(
+                column for _, column in fields
+            ),
+        ).select_from(model).where(*owned)
+        if model is not Client:
+            query = query.join(Client, Client.id == model.client_id)
+            query = query.where(model.deleted_at.is_(None))
+        for entity_id, client_id, client_name, title_value, *values in db.execute(query):
+            best: tuple[int, str, str] | None = None
             for (field, _), value in zip(fields, values):
-                number_match = field == "Телефон" and len(phone_needle) >= 3 and phone_needle in re.sub(r"\D", "", value or "")
-                if needle in fold(value) or number_match:
-                    results.append({
-                        "id": f"{kind}:{entity_id}",
-                        "kind": kind,
-                        "label": label or client_name,
-                        "client_name": client_name,
-                        "matched_field": field,
-                        "matched_value": value,
-                        "href": f"/clients/{client_id}?tab={tab}#{kind}-{entity_id}" if tab else f"/clients/{client_id}",
-                    })
-                    found += 1
-                    break
-            if found >= 5:
-                break
-    return {"items": results}
+                score = _match_score(
+                    value, variants, phone_needle, is_phone_field=(field == "Телефон"),
+                )
+                if score is None:
+                    continue
+                if best is None or score < best[0]:
+                    best = (score, field, value or "")
+            if best is None:
+                continue
+            score, field, value = best
+            candidates.append({
+                "id": f"{kind}:{entity_id}",
+                "kind": kind,
+                "label": _workspace_label(kind, title_value, client_name),
+                "type_label": _KIND_LABELS[kind],
+                "object_name": client_name,
+                "client_name": client_name,
+                "matched_field": field,
+                "matched_value": value,
+                "href": f"/clients/{client_id}?tab={tab}#{kind}-{entity_id}" if tab else f"/clients/{client_id}",
+                "score": score,
+            })
+
+    # Для договора «объект» — проект, если он указан, иначе клиент.
+    contract_ids = [c["id"].split(":", 1)[1] for c in candidates if c["kind"] == "contract"]
+    if contract_ids:
+        project_names = {
+            row[0]: row[1]
+            for row in db.execute(
+                select(Contract.id, Project.name)
+                .outerjoin(Project, Project.id == Contract.project_id)
+                .where(Contract.id.in_(contract_ids))
+            )
+        }
+        for item in candidates:
+            if item["kind"] == "contract":
+                project_name = project_names.get(item["id"].split(":", 1)[1])
+                if project_name:
+                    item["object_name"] = project_name
+
+    candidates.sort(key=lambda item: (
+        item["score"], _KIND_ORDER.get(item["kind"], 9), fold(item["label"]), item["id"],
+    ))
+    return {"items": candidates[:10]}
 
 
 def _client_items(db: Session, rows: list[Client]) -> list[ClientOut]:

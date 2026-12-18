@@ -28,6 +28,7 @@ from ..schemas import (
     TaskReschedule,
     TaskReviewDecision,
     TaskUpdate,
+    TaskWaiting,
     TodayCounters,
     TodayOut,
 )
@@ -107,56 +108,26 @@ def _client_names(db: Session, ids: set[str]) -> dict[str, str]:
     return {row[0]: row[1] for row in rows}
 
 
-@router.post("/tasks", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
+@router.post("/tasks", response_model=TaskOut)
 def create_task(payload: TaskCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    client = get_client_or_404(db, user, payload.client_id)
-    title = payload.title.strip()
-    if not title:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "empty_task_title", "message": "Укажите название задачи"},
-        )
+    """Ручное создание задачи отключено (решение владельца от 17.12.2026).
 
-    if payload.project_id is not None:
-        project = db.get(Project, payload.project_id)
-        if project is None or project.client_id != client.id or project.deleted_at is not None:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "invalid_task_project", "message": "Выберите проект этого клиента"},
-            )
-
-    due_at = payload.due_at
-    due_date = payload.due_date or to_date(due_at)
-
-    # П0 AI Task Extraction 2.0, п.1–2: отсутствие срока — не повод требовать
-    # уточнения. Раньше здесь стояло needs_review = (due_date is None), из-за
-    # чего ЛЮБАЯ задача, созданная вручную без даты, попадала в «Уточнить» и
-    # выглядела как ошибка разбора. Задача без срока — нормальная задача, она
-    # просто живёт в разделе «Без срока».
-    task = Task(
-        client_id=client.id,
-        project_id=payload.project_id,
-        assignee_id=user.id,
-        title=title,
-        description=payload.description,
-        type=payload.type,
-        priority=payload.priority,
-        status="open",
-        due_at=due_at,
-        due_date=due_date,
-        timezone=payload.timezone or user.timezone,
-        origin="manual",
-        conditional=payload.conditional,
-        needs_review=False,
-        review_reason=None,
-        dedupe_key=make_dedupe_key(client.id, title, due_at),
+    Задачи формируются ИСКЛЮЧИТЕЛЬНО из заметок: заметку разбирает AI и
+    предлагает задачи. Прямой POST /tasks обошёл бы этот конвейер, поэтому
+    маршрут отвечает 422 с понятным кодом — форма/клиент покажет сообщение,
+    а не «неизвестную ошибку».
+    """
+    get_client_or_404(db, user, payload.client_id)
+    raise HTTPException(
+        # 422 литералом: status.HTTP_422_UNPROCESSABLE_ENTITY объявлена
+        # deprecated в Starlette и сыплет предупреждением в лог на каждом
+        # запросе. Число то же самое.
+        status_code=422,
+        detail={
+            "code": "tasks_only_from_notes",
+            "message": "Задачи формируются только из заметок. Добавьте заметку — AI извлечёт из неё задачи.",
+        },
     )
-    db.add(task)
-    db.flush()
-    audit(db, user, "task", task.id, "created", {"client_id": client.id})
-    db.commit()
-    db.refresh(task)
-    return _task_out(task, client.name)
 
 
 # ---------------------------------------------------------------- экран «Сегодня»
@@ -454,6 +425,48 @@ def reschedule_task(task_id: str, payload: TaskReschedule, db: Session = Depends
     task.review_question = None
     task.version = (task.version or 1) + 1
     audit(db, user, "task", task.id, "rescheduled", {"reason": payload.reason})
+    db.commit()
+    db.refresh(task)
+    return _task_out(task)
+
+
+@router.post("/tasks/{task_id}/waiting", response_model=TaskOut)
+def set_task_waiting(task_id: str, payload: TaskWaiting,
+                      db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """«Жду до…»: дата, до которой ждём ответа клиента (решение 17.12.2026).
+
+    Это не срок задачи, а дата напоминания, если клиент молчит: due_date
+    остаётся прежним. Ожидание переводит задачу в event_kind=waiting и
+    сторону клиента, если менеджер не указал иное. `waiting_until = null`
+    снимает ожидание.
+    """
+    task = _task_for_user(db, user, task_id)
+
+    if payload.waiting_until is None:
+        task.waiting_until = None
+        # Сняли ожидание — задача снова обычное дело «на нас», а не
+        # «ждём клиента». Иначе она оставалась бы в фильтре «Ожидания»
+        # без даты ожидания.
+        if task.event_kind == "waiting":
+            task.event_kind = "todo"
+        if task.actor == "client":
+            task.actor = "us"
+        task.version = (task.version or 1) + 1
+        audit(db, user, "task", task.id, "waiting_cleared")
+        db.commit()
+        db.refresh(task)
+        return _task_out(task)
+
+    task.waiting_until = payload.waiting_until
+    task.event_kind = "waiting"
+    task.actor = "client"
+    task.needs_review = False
+    task.review_reason = None
+    task.review_question = None
+    task.version = (task.version or 1) + 1
+    audit(db, user, "task", task.id, "waiting_until_set", {
+        "waiting_until": payload.waiting_until.isoformat(),
+    })
     db.commit()
     db.refresh(task)
     return _task_out(task)

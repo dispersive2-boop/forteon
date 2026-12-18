@@ -373,7 +373,7 @@ export function VoiceNoteForm({
       </Field>
 
       {audioUrl && (
-        <div className="rounded-control border border-[var(--border)] bg-[#f8fafd] px-2.5 py-2">
+        <div className="rounded-control border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
           <p className="mb-1 text-[11.5px] font-medium text-[var(--muted)]">
             Ваша запись — можно переслушать и дописать
           </p>

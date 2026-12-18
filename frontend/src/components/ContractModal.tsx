@@ -219,7 +219,7 @@ export function ContractModal({
             </select>
           </Field>
           {error && (
-            <p className="rounded-control bg-[#FEF2F2] px-3 py-2 text-[12.5px] text-[#B91C1C]">
+            <p className="rounded-control bg-[var(--danger-soft)] px-3 py-2 text-[12.5px] text-[#B91C1C]">
               {error}
             </p>
           )}

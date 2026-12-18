@@ -18,9 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..deps import audit
-from ..models import PERSONAL_PLAN_TYPE, Client, Note, Project, Task, User, utcnow
-from .ai import make_dedupe_key, normalize_title
-from .dates import extract_due, to_date
+from ..models import PERSONAL_PLAN_TYPE, Client, Note, Project, User, utcnow
 
 COLUMNS = {
     "name": 1,
@@ -294,87 +292,13 @@ def import_xlsx(db: Session, path: str | Path, owner: User) -> ImportStats:
                     )
                 )
 
-        # Задачи следующего спринта
-        existing_keys = set(
-            db.scalars(
-                select(Task.dedupe_key).where(Task.client_id == client.id, Task.deleted_at.is_(None))
-            )
-        )
-        due_hint = _as_date(problems)
-
-        for item in split_items(next_sprint):
-            key = make_dedupe_key(client.id, item, None)
-            if key in existing_keys or normalize_title(item) in {""}:
-                # Уже есть — считаем, но не создаём. Это и есть п.12.
-                if key in existing_keys:
-                    stats.duplicates_skipped += 1
-                    if len(stats.duplicate_rows) < 50:
-                        stats.duplicate_rows.append(
-                            DuplicateRow(row=row_idx, client_name=name, task_title=item[:160])
-                        )
-                continue
-            existing_keys.add(key)
-            due_at, _ = extract_due(item, report_moment, owner.timezone) if report_moment else (None, None)
-            db.add(
-                Task(
-                    client_id=client.id,
-                    project_id=project.id,
-                    assignee_id=owner.id,
-                    title=item[:480],
-                    due_at=due_at,
-                    due_date=to_date(due_at, owner.timezone),
-                    type="other",
-                    priority="high" if problems else "normal",
-                    status="open",
-                    origin="import",
-                    needs_review=False,
-                    dedupe_key=key,
-                    timezone=owner.timezone,
-                )
-            )
-            stats.tasks_created += 1
-
-        # Проблемы → отдельные задачи-контроля
-        if problems:
-            for item in split_items(problems):
-                low = item.lower()
-                if not any(w in low for w in ("проблем", "риск", "просроч", "долг", "задолж",
-                                              "нет", "ждём", "ждем", "блок", "не ")):
-                    continue
-                key = make_dedupe_key(client.id, "Проблема: " + item, None)
-                if key in existing_keys:
-                    stats.duplicates_skipped += 1
-                    if len(stats.duplicate_rows) < 50:
-                        stats.duplicate_rows.append(
-                            DuplicateRow(
-                                row=row_idx,
-                                client_name=name,
-                                task_title=("Проблема: " + item)[:160],
-                            )
-                        )
-                    continue
-                existing_keys.add(key)
-                db.add(
-                    Task(
-                        client_id=client.id,
-                        project_id=project.id,
-                        assignee_id=owner.id,
-                        title=("Проблема: " + item)[:480],
-                        source_quote=item,
-                        type="other",
-                        priority="critical",
-                        status="open",
-                        due_date=due_hint,
-                        due_at=None,
-                        origin="import",
-                        needs_review=due_hint is None,
-                        review_reason=None if due_hint else "Ответственный и срок требуют уточнения",
-                        dedupe_key=key,
-                        timezone=owner.timezone,
-                    )
-                )
-                stats.problems_created += 1
-                stats.tasks_created += 1
+        # Задачи из импорта больше НЕ создаются (решение владельца от 17.12.2026):
+        # задачи формируются ИСКЛЮЧИТЕЛЬНО из заметок через AI-конвейер
+        # (extraction.py). Текст строки уже целиком сохранён в заметке выше
+        # («Следующий спринт: …», «Проблемы и сроки: …»), поэтому ничего не
+        # теряется: если по этому клиенту появится новая заметка, задачи
+        # родятся из неё. Счётчики tasks_created/problems_created остаются в
+        # ImportStats для совместимости ответа API и равны нулю.
 
     db.flush()
     return stats

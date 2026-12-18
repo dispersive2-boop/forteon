@@ -103,7 +103,7 @@ export function MobileNav({ overdue = 0 }: { overdue?: number }) {
               onClick={() => router.push("/notes?voice=1")}
               aria-label="Голосовая заметка"
               title="Голосовая заметка"
-              className="focus-ring absolute -top-5 grid h-14 w-14 place-items-center rounded-full bg-primary text-white shadow-[0_10px_24px_-8px_rgba(37,99,235,0.85)] transition-colors"
+              className="focus-ring absolute -top-5 grid h-14 w-14 place-items-center rounded-full bg-primary text-[var(--on-primary)] shadow-[0_10px_24px_-8px_rgba(37,99,235,0.85)] transition-colors"
             >
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
                 <rect x="9" y="2.6" width="6" height="11.2" rx="3" />
@@ -127,7 +127,7 @@ export function MobileNav({ overdue = 0 }: { overdue?: number }) {
             aria-controls="forteon-more-menu"
             aria-label="Ещё"
             aria-expanded={moreOpen}
-            className="focus-ring flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[#64748B] transition-colors hover:text-ink"
+            className="focus-ring flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[var(--muted)] transition-colors hover:text-ink"
           >
             <IconMore size={22} />
             <span className="text-[10.5px] font-medium leading-none">Ещё</span>
@@ -157,7 +157,7 @@ function NavCell({
       aria-current={active ? "page" : undefined}
       // Пункт 100: вся ячейка не ниже 44px по высоте (h-16 = 64px).
       className={`focus-ring relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 transition-colors ${
-        active ? "text-primary" : "text-[#64748B] hover:text-ink"
+        active ? "text-primary" : "text-[var(--muted)] hover:text-ink"
       }`}
     >
       <Icon size={22} />

@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 from ..config import settings
-from .dates import extract_due, is_conditional, is_negative, localize, utc_naive
+from .dates import extract_due, extract_due_info, is_conditional, is_negative, localize, utc_naive
 
 log = logging.getLogger("forteon.ai")
 
@@ -103,6 +103,11 @@ class ExtracteedTask:
     review_question: str | None = None
     # Почему срок такой (или почему его нет) — для показа менеджеру.
     due_reason: str | None = None
+    # Размытые сроки: exact | approx | open, исходная фраза и границы периода.
+    due_precision: str | None = None
+    due_phrase: str | None = None
+    due_period_start: Any = None
+    due_period_end: Any = None
 
 
 @dataclass
@@ -182,7 +187,9 @@ def local_extract(body: str, note_moment: datetime, tz_name: str) -> ExtractionR
 
     for sentence in _sentences(body):
         event = classify(sentence)
-        due_at, due_reason = extract_due(sentence, now_local, tz_name)
+        due_info = extract_due_info(sentence, now_local, tz_name)
+        due_at = due_info.due_at
+        due_reason = due_info.reason
         has_due = due_at is not None
 
         # --- уже сделано: в историю, задачу не создаём (п.4, 7) ---
@@ -212,12 +219,16 @@ def local_extract(body: str, note_moment: datetime, tz_name: str) -> ExtractionR
                     action_type="payment" if extract_payment_word(sentence.lower()) else "other",
                     due_at=due_at,
                     priority="high",
-                    conditional=is_conditional(sentence),
+                    conditional=is_conditional(sentence) or due_info.precision == "open",
                     source_quote=sentence,
                     confidence=event.confidence,
                     event_kind=WAITING,
                     actor=event.actor,
                     due_reason=due_reason,
+                    due_precision=due_info.precision,
+                    due_phrase=due_info.phrase,
+                    due_period_start=due_info.period_start,
+                    due_period_end=due_info.period_end,
                 )
             )
             continue
@@ -231,13 +242,17 @@ def local_extract(body: str, note_moment: datetime, tz_name: str) -> ExtractionR
                     action_type=detect_action_type(sentence),
                     due_at=due_at,
                     priority=detect_priority(sentence),
-                    conditional=is_conditional(sentence),
+                    conditional=is_conditional(sentence) or due_info.precision == "open",
                     source_quote=sentence,
                     confidence=event.confidence,
                     event_kind=UNCLEAR,
                     actor=event.actor,
                     review_question=question,
                     due_reason=due_reason,
+                    due_precision=due_info.precision,
+                    due_phrase=due_info.phrase,
+                    due_period_start=due_info.period_start,
+                    due_period_end=due_info.period_end,
                 )
             )
             result.needs_review.append({"reason": question, "source_quote": sentence})
@@ -250,12 +265,16 @@ def local_extract(body: str, note_moment: datetime, tz_name: str) -> ExtractionR
                 action_type=detect_action_type(sentence),
                 due_at=due_at,
                 priority=detect_priority(sentence),
-                conditional=is_conditional(sentence),
+                conditional=is_conditional(sentence) or due_info.precision == "open",
                 source_quote=sentence,
                 confidence=event.confidence,
                 event_kind=TODO,
                 actor="us",
                 due_reason=due_reason,
+                due_precision=due_info.precision,
+                due_phrase=due_info.phrase,
+                due_period_start=due_info.period_start,
+                due_period_end=due_info.period_end,
             )
         )
 
@@ -339,6 +358,7 @@ def _normalize_payload(payload: dict[str, Any], note_moment: datetime, tz_name: 
         title = str(raw.get("title") or "").strip()
         if not title:
             continue
+        quote_text = str(raw.get("source_quote") or title)
         due_raw = raw.get("due_date")
         due_time = str(raw.get("due_time") or "10:00")
         due_at: datetime | None = None
@@ -351,8 +371,15 @@ def _normalize_payload(payload: dict[str, Any], note_moment: datetime, tz_name: 
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=now_local.tzinfo)
             due_at = utc_naive(parsed)
-        else:
-            due_at, _ = extract_due(str(raw.get("source_quote") or title), now_local, tz_name)
+
+        # Размытые сроки важнее догадки модели: если в цитате «после Нового
+        # года» или «в начале января», точный due_date от модели не принимаем —
+        # иначе открытое условие превращается в выдуманный дедлайн.
+        due_info = extract_due_info(quote_text, now_local, tz_name)
+        if due_info.precision in ("approx", "open"):
+            due_at = None
+        elif due_at is None:
+            due_at = due_info.due_at
 
         priority = str(raw.get("priority") or "normal").lower()
         if priority not in ("low", "normal", "high", "critical"):
@@ -373,6 +400,11 @@ def _normalize_payload(payload: dict[str, Any], note_moment: datetime, tz_name: 
         kind = str(raw.get("event_kind") or "").lower()
         if kind not in ("todo", "waiting", "unclear", "done", "fact"):
             kind = event.kind
+        # Прошедшее время («созвонились после Нового года») — факт, а не
+        # задача, даже если модель вернула event_kind=todo. Локальная
+        # классификация здесь надёжнее: она видит форму глагола.
+        if event.kind == "done":
+            kind = "done"
 
         # Выполненное действием не считаем: задача не нужна, факт в историю.
         if kind in ("done", "fact"):
@@ -398,13 +430,17 @@ def _normalize_payload(payload: dict[str, Any], note_moment: datetime, tz_name: 
                 action_type=str(raw.get("action_type") or detect_action_type(title))[:32],
                 due_at=due_at,
                 priority=priority,
-                conditional=bool(raw.get("conditional")),
+                conditional=bool(raw.get("conditional")) or due_info.precision == "open",
                 source_quote=quote[:2000],
                 confidence=confidence,
                 event_kind=kind,
                 actor=actor,
                 review_question=question,
-                due_reason=raw.get("due_reason"),
+                due_reason=raw.get("due_reason") or (due_info.reason if due_info.reason != "none" else None),
+                due_precision=due_info.precision,
+                due_phrase=due_info.phrase,
+                due_period_start=due_info.period_start,
+                due_period_end=due_info.period_end,
             )
         )
 
@@ -574,9 +610,14 @@ def extract(body: str, note_moment: datetime, tz_name: str) -> ExtractionResult:
 
     last_error = "неизвестная ошибка"
     json_mode = settings.ai_json_mode
+    # Лимит токенов на попытку. Если модель потратила весь бюджет на
+    # рассуждения и не дошла до JSON, следующая попытка получает больше места.
+    payload_max_override: list[int | None] = [None]
 
     for attempt in range(settings.ai_max_retries + 1):
         payload = _build_payload(body, note_moment, tz_name, json_mode)
+        if payload_max_override[0]:
+            payload["max_tokens"] = payload_max_override[0]
         try:
             with httpx.Client(timeout=settings.ai_timeout_seconds) as client:
                 response = client.post(endpoint, headers=headers, json=payload)
@@ -591,20 +632,62 @@ def extract(body: str, note_moment: datetime, tz_name: str) -> ExtractionResult:
                 continue
 
             data = response.json()
-            message = (data.get("choices") or [{}])[0].get("message") or {}
-            content = message.get("content") or ""
-            if isinstance(content, list):  # некоторые провайдеры отдают массив частей
-                content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
-            raw_content = str(content)
+            choice = (data.get("choices") or [{}])[0]
+            message = choice.get("message") or {}
+            finish_reason = choice.get("finish_reason") or ""
+
+            def _text(value: Any) -> str:
+                """Текст из поля ответа: строка или массив частей у некоторых провайдеров."""
+                if isinstance(value, list):
+                    return "".join(
+                        part.get("text", "") for part in value if isinstance(part, dict)
+                    )
+                return str(value or "")
+
+            content = _text(message.get("content"))
+            # Reasoning-модели (например, glm-5.3-flashx-legal) кладут рассуждения
+            # в отдельное поле, а content оставляют пустым. Раньше это выглядело как
+            # «Ответ модели не является JSON»: мы читали только content, а весь
+            # разбор лежал рядом в reasoning. Берём его как резервный источник —
+            # если JSON там есть, _strip_json его достанет.
+            reasoning = _text(
+                message.get("reasoning")
+                or message.get("reasoning_content")
+                or message.get("thinking")
+            )
+            raw_content = content or reasoning
             parsed = _strip_json(raw_content)
+
+            if not parsed and finish_reason == "length" and reasoning:
+                # Модель не успела дойти до JSON: весь бюджет токенов ушёл
+                # в рассуждения (usage.completion_tokens_details.reasoning_tokens).
+                # Это не «модель сломалась», а нехватка места — поднимаем лимит
+                # и повторяем. Один такой повтор обычно решает проблему.
+                usage_now = data.get("usage") or {}
+                spent = (usage_now.get("completion_tokens_details") or {}).get("reasoning_tokens")
+                last_error = (
+                    f"модель израсходовала лимит токенов на рассуждения"
+                    f" (reasoning_tokens={spent}, max_tokens={payload.get('max_tokens')})"
+                )
+                log.warning("AI: попытка %s — %s", attempt + 1, last_error)
+                current = int(payload.get("max_tokens") or settings.ai_max_tokens)
+                if current < 4000:
+                    # Растим лимит на следующую попытку.
+                    boosted = min(current * 2, 4000)
+                    log.info("AI: поднимаю max_tokens %s -> %s и повторяю", current, boosted)
+                    payload_max_override[0] = boosted
+                    continue
+
             if not parsed:
                 last_error = "Ответ модели не является JSON"
                 # Сырой ответ в лог: без него «не JSON» — диагноз без улик.
                 # 500 символов достаточно, чтобы увидеть, что именно вернул провайдер
                 # (рассуждения, извинения, HTML-ошибку). Секретов в ответе модели нет.
                 log.warning(
-                    "AI: попытка %s — %s; сырой ответ (%s симв.): %r",
-                    attempt + 1, last_error, len(raw_content), raw_content[:500],
+                    "AI: попытка %s — %s; content=%s симв., reasoning=%s симв., finish=%s; "
+                    "сырой ответ: %r",
+                    attempt + 1, last_error, len(content), len(reasoning),
+                    finish_reason, raw_content[:500],
                 )
                 # Модель начала с рассуждений и не отдала JSON — повторяем без
                 # response_format: иногда это единственный способ получить объект.

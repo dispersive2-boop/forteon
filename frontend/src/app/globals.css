@@ -2,57 +2,66 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ForteOn design tokens — утверждённая палитра из дизайн-системы */
+/*
+ * ForteOn · дизайн-набор Мари (вебка, светлая тема).
+ * Один акцент — бирюзовый (#127663 на светлом, #59dfc5 на тёмном).
+ * 2–3 уровня поверхностей: canvas → surface → surface-2/3.
+ * Тонкие обводки только у полей и границ групп, тени мягкие.
+ */
 :root {
-  --font-ui: "Golos Text Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-ui: "Golos Text Variable", "Manrope", "Segoe UI", system-ui, -apple-system, sans-serif;
   /* Поверхности */
-  --sidebar: #111827;         /* Панель */
-  --sidebar-hover: #1F2937;
-  --sidebar-active: #2563EB;
-  --canvas: #F8FAFC;          /* Фон */
-  --surface: #FFFFFF;         /* Карточка */
+  --canvas: #eff4f3;          /* холст */
+  --canvas-2: #e9f0ef;        /* мягкий низ градиента */
+  --surface: #fcfdfc;         /* панель */
+  --surface-2: #f4f7f6;       /* вложенная поверхность */
+  --surface-3: #eaf1ef;       /* приподнятая / hover */
 
-  /* Основной синий */
-  --primary: #2563EB;         /* Основной */
-  --primary-hover: #1D4ED8;
-  --primary-soft: #EFF6FF;    /* мягкая подложка */
-  --accent: #3B82F6;          /* Акцент */
+  /* Навигация — тёмная полоса как в макете */
+  --sidebar: #111d2a;
+  --sidebar-hover: #182636;
+  --sidebar-active: #193938;
+  --sidebar-ink: #f0f5f8;
+  --sidebar-muted: #a8bbc6;
+
+  /* Основной акцент */
+  --primary: #127663;
+  --primary-hover: #0e6152;
+  --primary-soft: #e1f1ec;
+  --on-primary: #ffffff;
+  --accent: #59dfc5;
 
   /* Текст */
-  --ink: #111827;
-  --muted: #64748B;
+  --ink: #13243a;
+  --muted: #516976;
 
   /* Семантика */
-  --success: #22C55E;         /* Успех */
-  --success-soft: #ECFDF5;
-  --warning: #F59E0B;         /* Внимание */
-  --warning-soft: #FFFBEB;
-  --danger: #EF4444;          /* Ошибка */
-  --danger-soft: #FEF2F2;
-  --info: #06B6D4;            /* Инфо */
-  --info-soft: #ECFEFF;
+  --success: #1f7a5c;
+  --success-soft: #e2f3ec;
+  --warning: #a2680f;
+  --warning-soft: #fbf1dc;
+  --danger: #b4392f;
+  --danger-soft: #fbeae8;
+  --info: #2b6f8a;
+  --info-soft: #e3f1f6;
 
   /* Границы */
-  --border: #E2E8F0;
-  --border-strong: #CBD5E1;
+  --border: #d8e3e5;
+  --border-strong: #c3d2d5;
 
-  /*
-   * п.28: цвета текста значков. Отдельные переменные, а не --muted/--danger,
-   * потому что значок лежит на своей мягкой подложке, а не на поверхности:
-   * нужный оттенок другой. Тёмная тема переопределяет их ниже.
-   */
-  --badge-neutral: #556277;
-  --badge-success: #15803d;
-  --badge-warning: #a16207;
-  --badge-danger: #b91c1c;
-  --badge-primary: #1d4ed8;
+  /* Цвета текста значков на мягких подложках */
+  --badge-neutral: #4a5c6a;
+  --badge-success: #17624a;
+  --badge-warning: #7d5208;
+  --badge-danger: #8f2c24;
+  --badge-primary: #0e6152;
 
-  --radius-card: 16px;
-  --radius-control: 12px;
+  --radius-card: 14px;
+  --radius-control: 9px;
   --space-unit: 4px;
 
-  --shadow-soft: 0 1px 2px rgba(17, 24, 39, 0.06), 0 8px 24px -12px rgba(17, 24, 39, 0.18);
-  --shadow-lift: 0 12px 32px -16px rgba(17, 24, 39, 0.32);
+  --shadow-soft: 0 1px 2px rgba(2, 8, 19, 0.05), 0 12px 30px rgba(2, 8, 19, 0.07);
+  --shadow-lift: 0 14px 36px rgba(2, 8, 19, 0.16);
 }
 
 * {
@@ -249,27 +258,40 @@ html {
    Тёмная тема (v1.2). Токены те же имена — поверхности другие.
    Сайдбар уже тёмный, меняем полотно, карточки, текст, границы.
    ================================================================== */
+/*
+ * Тёмная тема — токены макета Мари 1440:
+ * холст #0d1622, навигация #111d2a, панели #16232f, приподнятая #1a2936,
+ * граница #2b3c4a, текст #f0f5f8, вторичный #a8bbc6, акцент #59dfc5,
+ * текст кнопки #0c2824, активное меню #193938, тёплый статус #f3c584.
+ */
 [data-theme="dark"] {
-  --sidebar: #0B1220;
-  --sidebar-hover: #1F2937;
-  --sidebar-active: #2563EB;
-  --canvas: #0B1220;
-  --surface: #111827;
-  --primary: #3B82F6;
-  --primary-hover: #60A5FA;
-  --primary-soft: #1E3A5F;
-  --ink: #F1F5F9;
-  --muted: #94A3B8;
-  --success: #34D399;
-  --success-soft: #052E1B;
-  --warning: #FBBF24;
-  --warning-soft: #3A2A08;
-  --danger: #F87171;
-  --danger-soft: #3F1A1C;
-  --info: #22D3EE;
-  --info-soft: #083344;
-  --border: #1F2937;
-  --border-strong: #374151;
+  --sidebar: #111d2a;
+  --sidebar-hover: #182636;
+  --sidebar-active: #193938;
+  --sidebar-ink: #f0f5f8;
+  --sidebar-muted: #a8bbc6;
+  --canvas: #0d1622;
+  --canvas-2: #0b131d;
+  --surface: #16232f;
+  --surface-2: #1a2936;
+  --surface-3: #21323f;
+  --primary: #59dfc5;
+  --primary-hover: #7eead5;
+  --primary-soft: #173a36;
+  --on-primary: #0c2824;
+  --accent: #59dfc5;
+  --ink: #f0f5f8;
+  --muted: #a8bbc6;
+  --success: #59dfc5;
+  --success-soft: #173a36;
+  --warning: #f3c584;
+  --warning-soft: #3a2f1c;
+  --danger: #f08a7e;
+  --danger-soft: #3a2120;
+  --info: #7cc7df;
+  --info-soft: #17323c;
+  --border: #2b3c4a;
+  --border-strong: #3a4d5c;
 
   /*
    * п.28: цвета значков на тёмной подложке.
@@ -362,14 +384,10 @@ html {
   gap: 0.75rem;
 }
 
-/* Знак и надпись используют один SVG, цвет надписи следует теме. */
+/* Знак «F + открытый турникет» — настоящий SVG, wordmark набран шрифтом. */
 .forteon-brand {
-  display: inline-block;
   flex: none;
-  width: 148px;
-  height: 40px;
-  background: linear-gradient(90deg, #397fff 0 25%, currentColor 25% 100%);
-  mask: url("/logo.svg") center / contain no-repeat;
+  line-height: 1;
 }
 
 .forteon-nav-icon svg {
@@ -455,48 +473,37 @@ html {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/*
+ * п.25: подсказка «Что написать клиенту» приходит с сервера асинхронно.
+ * Без появления она «выпрыгивает» и сдвигает поле заметки — поэтому
+ * появление с лёгким сдвигом, как у остальных всплывающих блоков.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .forteon-suggestion {
+    animation: forteon-suggestion-in 200ms cubic-bezier(.2, .7, .3, 1) both;
+  }
+}
+
+@keyframes forteon-suggestion-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/*
+ * Выпадающие меню, модалки и тосты: одна поверхность с мягкой тенью,
+ * без тяжёлого blur и глянцевых бликов (дизайн-набор Мари).
+ */
 .forteon-floating {
-  --glass-base: var(--surface);
-  --glass-rim: rgb(255 255 255 / .7);
-  --glass-glint: rgb(255 255 255 / .34);
-  --glass-opacity: 81%;
-  background-color: var(--glass-base);
-  border: 1px solid var(--border-strong);
-  border-radius: 18px;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
   box-shadow: var(--shadow-lift);
 }
 
-[data-theme="dark"] .forteon-floating,
 .forteon-floating.forteon-glass-inverse {
-  --glass-rim: rgb(196 215 241 / .15);
-  --glass-glint: rgb(196 215 241 / .055);
-  --glass-opacity: 83%;
-}
-
-.forteon-floating.forteon-glass-inverse {
-  --glass-base: #111827;
-}
-
-@supports (background-color: color-mix(in srgb, white 90%, transparent)) {
-  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    .forteon-floating {
-      background-color: color-mix(in srgb, var(--glass-base) var(--glass-opacity), transparent);
-      background-image: linear-gradient(180deg, var(--glass-glint), transparent 62px);
-      border-color: color-mix(in srgb, var(--border-strong) 62%, var(--glass-rim));
-      box-shadow: inset 0 1px 0 var(--glass-rim), var(--shadow-lift);
-      -webkit-backdrop-filter: blur(14px) saturate(125%);
-      backdrop-filter: blur(14px) saturate(125%);
-    }
-  }
-}
-
-@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  .forteon-floating {
-    background-color: var(--glass-base);
-    background-image: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+  background-color: #13243a;
+  border-color: #2b3c4a;
+  color: #f0f5f8;
 }
 
 .forteon-sheet {
@@ -657,17 +664,12 @@ details > summary::after {
 details[open] > summary::after { transform: translateY(1px) rotate(225deg); }
 
 .forteon-workspace {
-  background-image:
-    radial-gradient(ellipse at 88% 3%, rgb(56 149 246 / .13), transparent 52%),
-    radial-gradient(ellipse at 17% 32%, rgb(87 199 211 / .09), transparent 54%),
-    linear-gradient(155deg, var(--canvas) 26%, #eaf3ff 100%);
+  /* Спокойный светлый холст: лёгкий переход, без ярких пятен. */
+  background-image: linear-gradient(180deg, var(--canvas) 0%, var(--canvas-2) 100%);
 }
 
 [data-theme="dark"] .forteon-workspace {
-  background-image:
-    radial-gradient(ellipse at 88% 3%, rgb(46 110 211 / .23), transparent 49%),
-    radial-gradient(ellipse at 17% 32%, rgb(32 133 153 / .13), transparent 53%),
-    linear-gradient(155deg, var(--canvas) 32%, #142039 100%);
+  background-image: linear-gradient(180deg, var(--canvas) 0%, var(--canvas-2) 100%);
 }
 
 @supports (backdrop-filter: blur(1px)) {

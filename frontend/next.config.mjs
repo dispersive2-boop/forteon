@@ -2,6 +2,9 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Проверочная сборка не должна затирать .next работающего сервиса:
+  // FORTEON_NEXT_DIST_DIR=.next-verify npm run build
+  distDir: process.env.FORTEON_NEXT_DIST_DIR || ".next",
   // Caddy обращается к 127.0.0.1:8080 с Host: forteon.pro — разрешаем dev-источники
   allowedDevOrigins: ["forteon.pro", "www.forteon.pro", "127.0.0.1", "localhost"],
   // Разделение /api/* и / делается reverse proxy (Caddy):

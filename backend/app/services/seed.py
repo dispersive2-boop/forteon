@@ -18,7 +18,6 @@ from ..models import (
     Payment,
     PaymentAllocation,
     Project,
-    Task,
     User,
     utcnow,
 )
@@ -153,20 +152,8 @@ def _seed_minimal(db: Session, owner: User) -> None:
                 note_timezone=owner.timezone,
             )
         )
-        db.add(
-            Task(
-                client_id=client.id,
-                project_id=project.id,
-                assignee_id=owner.id,
-                title=next_sprint,
-                type="other",
-                priority="high",
-                status="open",
-                due_date=date.today() + timedelta(days=3),
-                origin="import",
-                timezone=owner.timezone,
-            )
-        )
+        # Демо-задачи НЕ создаём (решение владельца от 17.12.2026): задачи
+        # формируются исключительно из заметок через AI-конвейер.
 
 
 def _seed_finance(db: Session, owner: User) -> None:
@@ -205,18 +192,4 @@ def _seed_finance(db: Session, owner: User) -> None:
         db.add(PaymentAllocation(payment_id=payment.id, invoice_id=invoice.id, amount=paid))
         if paid >= amount:
             invoice.status = "paid"
-
-        db.add(
-            Task(
-                client_id=client.id,
-                project_id=project.id if project else None,
-                assignee_id=owner.id,
-                title="Проверить поступление оплаты по счёту" if paid < amount else "Направить закрывающие документы",
-                type="payment" if paid < amount else "document",
-                priority="high" if paid < amount else "normal",
-                status="open",
-                due_date=today + timedelta(days=2 + index),
-                origin="manual",
-                timezone=owner.timezone,
-            )
-        )
+        # Задача-напоминание по оплате не создаётся: задачи только из заметок.

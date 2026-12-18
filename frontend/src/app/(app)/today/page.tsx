@@ -58,6 +58,11 @@ type FilterKey =
   | "review"
   | "done";
 
+type UndoAction =
+  | { kind: "complete"; task: Task }
+  | { kind: "reschedule"; task: Task; previousDueDate: string | null }
+  | { kind: "waiting"; task: Task; previousWaitingUntil: string | null };
+
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: "all", label: "Все" },
   { key: "overdue", label: "Просрочено" },
@@ -94,8 +99,14 @@ export default function TodayPage() {
   const [filter, setFilter] = useState<FilterKey>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [undo, setUndo] = useState<{ task: Task } | null>(null);
+  const [undo, setUndo] = useState<UndoAction | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Защита от повторов клика: пока запрос по задаче идёт, второй не уходит. */
+  const inFlight = useRef<Set<string>>(new Set());
+  /** Ошибка последнего действия по строке: показываем у задачи, данные не теряем. */
+  const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+  /** «Жду до…»: пока идёт запрос, блокируем кнопку этой строки. */
+  const [waitingBusyId, setWaitingBusyId] = useState<string | null>(null);
   const chat = useTaskChat();
 
   const load = useCallback(async () => {
@@ -187,60 +198,143 @@ export default function TodayPage() {
     return acc;
   }, [items, doneItems, todayIso]);
 
-  /** Пункт 25 и 30: закрытие без перезагрузки + отмена действия. */
-  async function complete(task: Task) {
-    setBusyId(task.id);
-    try {
-      await api(`/tasks/${task.id}/complete`, { method: "POST", body: { result_note: null } });
-      if (undoTimer.current) clearTimeout(undoTimer.current);
-      setUndo({ task });
-      undoTimer.current = setTimeout(() => setUndo(null), 8000);
-      if (selectedId === task.id) setSelectedId(null);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось закрыть задачу");
-    } finally {
-      setBusyId(null);
-    }
+  function clearActionError(taskId: string) {
+    setActionErrors((prev) => {
+      if (!(taskId in prev)) return prev;
+      const next = { ...prev };
+      delete next[taskId];
+      return next;
+    });
   }
 
   async function cancelUndo() {
     if (!undo) return;
-    const { task } = undo;
+    const action = undo;
     setUndo(null);
     if (undoTimer.current) clearTimeout(undoTimer.current);
+    const { task } = action;
     try {
-      await api(`/tasks/${task.id}/reopen`, { method: "POST" });
+      if (action.kind === "complete") {
+        await api(`/tasks/${task.id}/reopen`, { method: "POST" });
+      } else if (action.kind === "reschedule") {
+        await api(`/tasks/${task.id}/reschedule`, {
+          method: "POST",
+          body: {
+            due_date: action.previousDueDate,
+            due_at: null,
+            reason: "Отмена переноса",
+          },
+        });
+      } else {
+        await api(`/tasks/${task.id}/waiting`, {
+          method: "POST",
+          body: { waiting_until: action.previousWaitingUntil },
+        });
+      }
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось вернуть задачу");
+      setActionErrors((prev) => ({
+        ...prev,
+        [task.id]: err instanceof Error ? err.message : "Не удалось отменить действие",
+      }));
+    }
+  }
+
+  function showUndo(action: UndoAction) {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setUndo(action);
+    undoTimer.current = setTimeout(() => setUndo(null), 8000);
+  }
+
+  /** Пункт 25 и 30: закрытие без перезагрузки + отмена действия. */
+  async function complete(task: Task) {
+    if (inFlight.current.has(task.id)) return;
+    inFlight.current.add(task.id);
+    setBusyId(task.id);
+    clearActionError(task.id);
+    try {
+      await api(`/tasks/${task.id}/complete`, { method: "POST", body: { result_note: null } });
+      showUndo({ kind: "complete", task });
+      if (selectedId === task.id) setSelectedId(null);
+      await load();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Не удалось закрыть задачу";
+      setError(message);
+      setActionErrors((prev) => ({ ...prev, [task.id]: message }));
+    } finally {
+      inFlight.current.delete(task.id);
+      setBusyId(null);
     }
   }
 
   async function reopen(taskId: string) {
+    if (inFlight.current.has(taskId)) return;
+    inFlight.current.add(taskId);
     setBusyId(taskId);
+    clearActionError(taskId);
     try {
       await api(`/tasks/${taskId}/reopen`, { method: "POST" });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось вернуть задачу");
     } finally {
+      inFlight.current.delete(taskId);
       setBusyId(null);
     }
   }
 
   async function reschedule(taskId: string, dateValue: string) {
+    if (inFlight.current.has(taskId)) return;
+    const previous = items.find((t) => t.id === taskId) ?? null;
+    inFlight.current.add(taskId);
     setBusyId(taskId);
+    clearActionError(taskId);
     try {
       await api(`/tasks/${taskId}/reschedule`, {
         method: "POST",
         body: { due_date: dateValue, due_at: null, reason: "Перенос с экрана «Сегодня»" },
       });
+      if (previous) {
+        showUndo({ kind: "reschedule", task: previous, previousDueDate: previous.due_date });
+      }
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось перенести задачу");
+      const message = err instanceof Error ? err.message : "Не удалось перенести задачу";
+      setError(message);
+      setActionErrors((prev) => ({ ...prev, [taskId]: message }));
     } finally {
+      inFlight.current.delete(taskId);
       setBusyId(null);
+    }
+  }
+
+  /** «Жду до…»: дата, до которой ждём клиента. */
+  async function waitingUntil(taskId: string, dateValue: string) {
+    if (inFlight.current.has(taskId) || waitingBusyId === taskId) return;
+    const previous = items.find((t) => t.id === taskId) ?? null;
+    inFlight.current.add(taskId);
+    setWaitingBusyId(taskId);
+    clearActionError(taskId);
+    try {
+      await api(`/tasks/${taskId}/waiting`, {
+        method: "POST",
+        body: { waiting_until: dateValue },
+      });
+      if (previous) {
+        showUndo({
+          kind: "waiting",
+          task: previous,
+          previousWaitingUntil: previous.waiting_until ?? null,
+        });
+      }
+      await load();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Не удалось задать ожидание";
+      setError(message);
+      setActionErrors((prev) => ({ ...prev, [taskId]: message }));
+    } finally {
+      inFlight.current.delete(taskId);
+      setWaitingBusyId(null);
     }
   }
 
@@ -381,7 +475,7 @@ export default function TodayPage() {
       )}
 
       {error && data && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-control border border-[#f3c7cb] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-control border border-[var(--danger)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--danger)]">
           <span className="min-w-0 flex-1">{error}</span>
           <Button variant="outline" size="sm" onClick={() => void load()}>
             Повторить
@@ -446,6 +540,11 @@ export default function TodayPage() {
                       setSelectedId(task.id);
                       setSheetOpen(true);
                     }}
+                    onSnooze={(date) => void reschedule(task.id, date)}
+                    onWaitingUntil={(date) => void waitingUntil(task.id, date)}
+                    waitingBusy={waitingBusyId === task.id}
+                    actionError={actionErrors[task.id] ?? null}
+                    onDismissError={() => clearActionError(task.id)}
                   />
                 ))}
               </div>
@@ -592,7 +691,11 @@ export default function TodayPage() {
       {undo && (
         <div className="forteon-floating forteon-glass-inverse fixed bottom-20 left-1/2 z-50 flex w-[min(94vw,420px)] -translate-x-1/2 items-center gap-3 px-4 py-3 text-white lg:bottom-6">
           <span className="min-w-0 flex-1 truncate text-[13.5px]">
-            Задача закрыта: {undo.task.title}
+            {undo.kind === "complete"
+              ? `Задача закрыта: ${undo.task.title}`
+              : undo.kind === "reschedule"
+                ? `Задача перенесена: ${undo.task.title}`
+                : `Ожидание задано: ${undo.task.title}`}
           </span>
           <button
             type="button"
@@ -633,7 +736,7 @@ function ContextPanel({
         />
       ) : (
         <div className="py-6 text-center">
-          <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-full bg-[#f1f4f9] text-[var(--muted)]">
+          <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-full bg-[var(--surface-3)] text-[var(--muted)]">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01" />
             </svg>
@@ -669,7 +772,7 @@ function TaskContextContent({
           type="button"
           onClick={onClose}
           aria-label="Закрыть"
-          className="focus-ring grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-[#f1f4f9]"
+          className="focus-ring grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-3)]"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
             <path d="M18 6L6 18M6 6l12 12" />
@@ -689,6 +792,11 @@ function TaskContextContent({
         <Row label="Срок">{relativeDay(task.due_date)}</Row>
         {task.due_at && <Row label="Время">{dateTimeRu(task.due_at)}</Row>}
         <Row label="Дата">{task.due_date ? dateRu(task.due_date) : "не указана"}</Row>
+        {task.waiting_until && (
+          <Row label="Жду до">
+            {dateRu(task.waiting_until)} · {relativeDay(task.waiting_until)}
+          </Row>
+        )}
         <Row label="Тип">{TASK_TYPE_LABELS[task.type] ?? task.type}</Row>
         <Row label="Приоритет">{priorityLabel(task.priority)}</Row>
         <Row label="Источник">
@@ -750,7 +858,7 @@ function TaskContextContent({
             Исходная заметка
           </ButtonLink>
         ) : (
-          <span className="inline-flex items-center rounded-lg bg-[#f1f4f9] px-2.5 py-1.5 text-[12px] text-[var(--muted)]">
+          <span className="inline-flex items-center rounded-lg bg-[var(--surface-3)] px-2.5 py-1.5 text-[12px] text-[var(--muted)]">
             Создана вручную
           </span>
         )}
